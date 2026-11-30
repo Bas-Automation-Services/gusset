@@ -19,62 +19,178 @@ pub(crate) fn add_flanges(
     layout: &mut Layout,
     steps: &[Step],
 ) -> Result<(), SheetError> {
-    // Per cut-out: each flange's edge, hinge ends, normal, and the depth its
-    // strip before the bend and its flat take out of the cut-out.
-    let mut notches: Vec<(usize, Notch)> = Vec::new();
+    // Each flange on a cut-out's edge with the lips on its tip, laid out
+    // along one frame; checked against the cut-out once the chain's flat
+    // ends where its last lip does.
+    let mut chains: Vec<Chain> = Vec::new();
     for step in steps {
-        let EdgeRef::Cutout(on) = &step.on else {
-            unreachable!("a window flange")
-        };
         let id = &step.id;
         let invalid = |what: &str| SheetError::Invalid(format!("{id}: {what}"));
         let unsupported = |what: &str| SheetError::Unsupported(format!("{id}: {what}"));
-        let cut = spec
-            .base
-            .cutouts
-            .get(on.cutout)
-            .ok_or_else(|| invalid(&format!("no cut-out {}", on.cutout)))?;
-        let ring = Ring::from_cutout(cut);
-        let m = ring.points.len();
-        let j = on.edge;
-        if j >= m {
-            return Err(invalid(&format!("no edge {j} on cut-out {}", on.cutout)));
-        }
-        if ring.arcs[j].is_some() {
-            return Err(unsupported("on an arc edge"));
-        }
-        let (p, q) = (ring.points[j], ring.points[(j + 1) % m]);
-        let len = dot(sub(q, p), sub(q, p)).sqrt();
-        let d = scale(sub(q, p), 1.0 / len);
-        // Into the cut-out: left of the edge on a counter-clockwise ring.
-        let ccw = ring.area() > 0.0;
-        let into = if ccw { [-d[1], d[0]] } else { [d[1], -d[0]] };
-        // The fold's frame: its normal (into) right of u, as on a base edge.
-        let (a, u) = if ccw { (q, scale(d, -1.0)) } else { (p, d) };
-        let (os, oe) = step
-            .width
-            .map_or((0.0, 0.0), |w| (w.offset_start, w.offset_end));
-        let (t0, t1) = if ccw { (oe, len - os) } else { (os, len - oe) };
-        if !(os >= 0.0 && oe >= 0.0 && t1 - t0 > EPS) {
-            return Err(invalid("width doesn't fit on its edge"));
-        }
-        // A bend starting inside the plate: a relief beside each end of it,
-        // from the edge to the relief's depth past the bend start.
-        let relief = spec.relief();
-        let relieved = step.setback < -EPS;
-        if relieved {
-            if relief.shape == ReliefShape::Tear {
-                return Err(unsupported("a tear relief beside a bend inside the plate"));
+        let (c, start, up) = match &step.on {
+            EdgeRef::Tip(parent) => {
+                if step.width.is_some() {
+                    return Err(invalid("a flange on a tip spans its parent"));
+                }
+                let c = chains
+                    .iter()
+                    .position(|c| c.ids.contains(parent))
+                    .expect("a lip on a window flange");
+                let ch = &chains[c];
+                // Same turning sense as the parent: the same flat bend direction.
+                (c, ch.end, ch.up == (step.side == Side::Up))
             }
-            if !(os >= relief.width - EPS && oe >= relief.width - EPS) {
-                return Err(unsupported(
-                    "no room on its edge for the reliefs beside its bend (give it a width)",
-                ));
+            EdgeRef::Cutout(on) => {
+                let cut = spec
+                    .base
+                    .cutouts
+                    .get(on.cutout)
+                    .ok_or_else(|| invalid(&format!("no cut-out {}", on.cutout)))?;
+                let ring = Ring::from_cutout(cut);
+                let m = ring.points.len();
+                let j = on.edge;
+                if j >= m {
+                    return Err(invalid(&format!("no edge {j} on cut-out {}", on.cutout)));
+                }
+                if ring.arcs[j].is_some() {
+                    return Err(unsupported("on an arc edge"));
+                }
+                let (p, q) = (ring.points[j], ring.points[(j + 1) % m]);
+                let len = dot(sub(q, p), sub(q, p)).sqrt();
+                let d = scale(sub(q, p), 1.0 / len);
+                // Into the cut-out: left of the edge on a counter-clockwise ring.
+                let ccw = ring.area() > 0.0;
+                let into = if ccw { [-d[1], d[0]] } else { [d[1], -d[0]] };
+                // The fold's frame: its normal (into) right of u, as on a base edge.
+                let (a, u) = if ccw { (q, scale(d, -1.0)) } else { (p, d) };
+                let (os, oe) = step
+                    .width
+                    .map_or((0.0, 0.0), |w| (w.offset_start, w.offset_end));
+                let (t0, t1) = if ccw { (oe, len - os) } else { (os, len - oe) };
+                if !(os >= 0.0 && oe >= 0.0 && t1 - t0 > EPS) {
+                    return Err(invalid("width doesn't fit on its edge"));
+                }
+                // A bend starting inside the plate: a relief beside each end
+                // of it, from the edge to the relief's depth past the bend
+                // start.
+                let relief = spec.relief();
+                let relieved = step.setback < -EPS;
+                if relieved {
+                    if relief.shape == ReliefShape::Tear {
+                        return Err(unsupported("a tear relief beside a bend inside the plate"));
+                    }
+                    if !(os >= relief.width - EPS && oe >= relief.width - EPS) {
+                        return Err(unsupported(
+                            "no room on its edge for the reliefs beside its bend (give it a width)",
+                        ));
+                    }
+                }
+                chains.push(Chain {
+                    ids: Vec::new(),
+                    cutout: on.cutout,
+                    ring,
+                    j,
+                    p,
+                    q,
+                    d,
+                    into,
+                    a,
+                    u,
+                    ccw,
+                    os,
+                    oe,
+                    t0,
+                    t1,
+                    s0: step.setback,
+                    relief: relieved.then_some((
+                        relief.width,
+                        step.setback - relief.depth,
+                        relief.shape == ReliefShape::Round,
+                    )),
+                    end: 0.0,
+                    up: step.side == Side::Up,
+                    fold: None,
+                    bend_end: 0.0,
+                    flange_cell: None,
+                });
+                (chains.len() - 1, 0.0, step.side == Side::Up)
             }
-        }
+            _ => unreachable!("a window flange or a lip on one"),
+        };
+        let ch = &mut chains[c];
+        ch.ids.push(id.clone());
+        let (a, u, into, t0, t1) = (ch.a, ch.u, ch.into, ch.t0, ch.t1);
         let at = |t: f64, s: f64| add(a, add(scale(u, t), scale(into, s)));
-        let s0 = step.setback;
-        let (s1, s2) = (s0 + step.bend_allowance, step.reach());
+        let s0 = start + step.setback;
+        let (s1, s2) = (s0 + step.bend_allowance, start + step.reach());
+        // A lip's bend starts where its parent's flat ends.
+        if let Some(k) = ch.flange_cell {
+            let poly = &mut layout.cells[k].polygon;
+            let far = |t: f64| add(a, add(scale(u, t), scale(into, s0)));
+            if s0 < ch.bend_end - EPS {
+                return Err(unsupported("its bend starts inside its parent's bend"));
+            }
+            poly[1] = far(t0);
+            poly[2] = far(t1);
+        }
+        let fold = layout.folds.len();
+        layout.folds.push(Fold {
+            flange: id.clone(),
+            parent: ch.fold,
+            edge_point: a,
+            u,
+            n: into,
+            s0,
+            bend_allowance: step.bend_allowance,
+            angle: step.angle.to_radians(),
+            radius: step.radius,
+            k_factor: step.k_factor,
+            up,
+        });
+        ch.fold = Some(fold);
+        ch.end = s2;
+        ch.up = up;
+        ch.bend_end = s1;
+        ch.flange_cell = None;
+        layout.cells.push(Cell {
+            name: format!("{id}.bend"),
+            polygon: vec![at(t0, s0), at(t0, s1), at(t1, s1), at(t1, s0)],
+            arcs: vec![None; 4],
+            holes: Vec::new(),
+            inner: Vec::new(),
+            zone: Zone::Bend(fold),
+        });
+        if s2 - s1 > EPS {
+            chains[c].flange_cell = Some(layout.cells.len());
+            layout.cells.push(Cell {
+                name: id.clone(),
+                polygon: vec![at(t0, s1), at(t0, s2), at(t1, s2), at(t1, s1)],
+                arcs: vec![None; 4],
+                holes: Vec::new(),
+                inner: Vec::new(),
+                zone: Zone::Flange(fold),
+            });
+        }
+        let centre = s0 + step.bend_allowance / 2.0;
+        layout.flat.bends.push(FlatBend {
+            flange: id.clone(),
+            order: 0,
+            line: [at(t0, centre), at(t1, centre)],
+            angle: step.angle,
+            inner_radius: step.radius,
+            k_factor: step.k_factor,
+            up,
+        });
+    }
+    // Per chain: its flat in the cut-out, clear of the rest; its notch.
+    let mut notches: Vec<(usize, Notch)> = Vec::new();
+    for ch in &chains {
+        let id = &ch.ids[0];
+        let unsupported = |what: &str| SheetError::Unsupported(format!("{id}: {what}"));
+        let (ring, j, p, q, into, t0, t1) = (&ch.ring, ch.j, ch.p, ch.q, ch.into, ch.t0, ch.t1);
+        let m = ring.points.len();
+        let at = |t: f64, s: f64| add(ch.a, add(scale(ch.u, t), scale(into, s)));
+        let s2 = ch.end;
         // A side with no offset along a cut-out edge running straight into
         // the cut-out from that corner: the side lies on it, a slit (the
         // sheet cut, nothing taken out). Per end (p, q): that edge's length.
@@ -87,10 +203,10 @@ pub(crate) fn add_flanges(
             straight.then_some(l)
         };
         let before = (j + m - 1) % m;
-        let at_p = (os < EPS)
+        let at_p = (ch.os < EPS)
             .then(|| along_into(p, ring.points[before], before))
             .flatten();
-        let at_q = (oe < EPS)
+        let at_q = (ch.oe < EPS)
             .then(|| along_into(q, ring.points[(j + 2) % m], (j + 1) % m))
             .flatten();
         for l in [at_p, at_q].into_iter().flatten() {
@@ -100,18 +216,18 @@ pub(crate) fn add_flanges(
                 ));
             }
         }
-        if (at_p.is_some() || at_q.is_some()) && s0 > EPS {
+        if (at_p.is_some() || at_q.is_some()) && ch.s0 > EPS {
             return Err(unsupported(
                 "a full-width flange whose bend starts past its edge",
             ));
         }
         // Which of t0, t1 is p's end.
-        let (p_side, q_side) = if ccw { (t1, t0) } else { (t0, t1) };
+        let (p_side, q_side) = if ch.ccw { (t1, t0) } else { (t0, t1) };
         // Its flat must lie in the cut-out, touching it only along the edge
         // (and its slits).
         let clear = |pt: P2| {
             crate::cut::inside(pt, &ring.points, &ring.arcs)
-                && (0..m).all(|k| k == j || distance(&ring, k, pt) > 1e-6)
+                && (0..m).all(|k| k == j || distance(ring, k, pt) > 1e-6)
         };
         let samples = 32;
         let mut ok = true;
@@ -138,7 +254,7 @@ pub(crate) fn add_flanges(
         let rect = [at(t0, 0.0), at(t1, 0.0), at(t1, s2), at(t0, s2)];
         for k in (0..m).filter(|&k| k != j) {
             for g in 0..=16 {
-                if strictly_in(&rect, point_on(&ring, k, g as f64 / 16.0)) {
+                if strictly_in(&rect, point_on(ring, k, g as f64 / 16.0)) {
                     ok = false;
                 }
             }
@@ -148,76 +264,29 @@ pub(crate) fn add_flanges(
                 "its flat runs into the cut-out's other edges (give it a width, or less length)",
             ));
         }
-        let (hp, hq) = (add(p, scale(d, os)), sub(q, scale(d, oe)));
+        let (hp, hq) = (add(p, scale(ch.d, ch.os)), sub(q, scale(ch.d, ch.oe)));
         // Clear of the flats of the cut-out's other flanges.
         for (c, other) in &notches {
-            if *c == on.cutout && overlaps(&rect, &other.rect) {
+            if *c == ch.cutout && overlaps(&rect, &other.rect) {
                 return Err(unsupported(
                     "its flat runs into another flange's on the same cut-out",
                 ));
             }
         }
         notches.push((
-            on.cutout,
+            ch.cutout,
             Notch {
                 edge: j,
                 hp,
                 hq,
                 into,
-                cell: s0,
+                cell: ch.s0,
                 flat: s2,
                 rect,
                 slits,
-                relief: relieved.then_some((
-                    relief.width,
-                    s0 - relief.depth,
-                    relief.shape == ReliefShape::Round,
-                )),
+                relief: ch.relief,
             },
         ));
-        let up = step.side == Side::Up;
-        let fold = layout.folds.len();
-        layout.folds.push(Fold {
-            flange: id.clone(),
-            parent: None,
-            edge_point: a,
-            u,
-            n: into,
-            s0,
-            bend_allowance: step.bend_allowance,
-            angle: step.angle.to_radians(),
-            radius: step.radius,
-            k_factor: step.k_factor,
-            up,
-        });
-        layout.cells.push(Cell {
-            name: format!("{id}.bend"),
-            polygon: vec![at(t0, s0), at(t0, s1), at(t1, s1), at(t1, s0)],
-            arcs: vec![None; 4],
-            holes: Vec::new(),
-            inner: Vec::new(),
-            zone: Zone::Bend(fold),
-        });
-        if s2 - s1 > EPS {
-            layout.cells.push(Cell {
-                name: id.clone(),
-                polygon: vec![at(t0, s1), at(t0, s2), at(t1, s2), at(t1, s1)],
-                arcs: vec![None; 4],
-                holes: Vec::new(),
-                inner: Vec::new(),
-                zone: Zone::Flange(fold),
-            });
-        }
-        let centre = s0 + step.bend_allowance / 2.0;
-        layout.flat.bends.push(FlatBend {
-            flange: id.clone(),
-            order: 0,
-            line: [at(t0, centre), at(t1, centre)],
-            angle: step.angle,
-            inner_radius: step.radius,
-            k_factor: step.k_factor,
-            up,
-        });
     }
     // Each cut-out with its flanges' notches: in the base cell (to where the
     // bends start) and in the flat (to the flanges' tips).
@@ -264,6 +333,35 @@ pub(crate) fn add_flanges(
             .extend(here.iter().flat_map(|n| n.slits.iter().copied()));
     }
     Ok(())
+}
+
+/// A flange on a cut-out's edge and the lips on its tip: their frame
+/// (edge point a, u along the edge, into the cut-out), the flange's width
+/// and offsets, its bend start and reliefs, and where the chain's flat ends.
+struct Chain {
+    ids: Vec<String>,
+    cutout: usize,
+    ring: Ring,
+    j: usize,
+    p: P2,
+    q: P2,
+    d: P2,
+    into: P2,
+    a: P2,
+    u: P2,
+    ccw: bool,
+    os: f64,
+    oe: f64,
+    t0: f64,
+    t1: f64,
+    s0: f64,
+    relief: Option<(f64, f64, bool)>,
+    end: f64,
+    up: bool,
+    fold: Option<usize>,
+    /// The last fold's bend end, and its flange cell (a lip cuts it back).
+    bend_end: f64,
+    flange_cell: Option<usize>,
 }
 
 /// Where a flange takes its notch out of a cut-out.
@@ -685,5 +783,75 @@ mod tests {
         assert_eq!(solid.topology.faces.len(), 18);
         let mesh = crate::fold::mass(&solid, 2e-4).unwrap();
         assert!((mesh.volume - exact.volume).abs() / exact.volume < 2e-5);
+    }
+
+    /// A lip on a window tab, either way, partial or full width: the chain
+    /// folds to its exact mass; a full width's slits run to the lip's end.
+    #[test]
+    fn lips_on_window_flanges() {
+        let w = r#", "width": {"offset_start": 3, "offset_end": 3}"#;
+        for (width, side) in [(w, "up"), (w, "down"), ("", "up")] {
+            let lip = format!(
+                r#"{{"id": "l", "on": {{"tip": "t"}}, "angle": 90, "length": 6, "side": "{side}",
+                "position": "outside", "datum": "outer"}}"#
+            );
+            let spec = part(&format!(
+                "{}, {lip}",
+                tab("t", 3, 10.0, "bend_outside", width)
+            ));
+            let flat = crate::flat::flat_pattern(&spec).unwrap_or_else(|e| panic!("{side}: {e}"));
+            assert_eq!(flat.bends.len(), 2);
+            if width.is_empty() {
+                assert_eq!(flat.slits.len(), 2);
+                let tip = flat.cutouts[0]
+                    .points
+                    .iter()
+                    .map(|p| p[0])
+                    .fold(f64::MAX, f64::min);
+                for [a, b] in &flat.slits {
+                    assert!(
+                        (a[0].max(b[0]) - tip).abs() < 1e-9,
+                        "{:?} vs {tip}",
+                        flat.slits
+                    );
+                }
+            }
+            let solid = crate::fold::fold(&spec).unwrap_or_else(|e| panic!("{side}: {e}"));
+            let exact = crate::fold::exact_mass(&spec).unwrap();
+            let mesh = crate::fold::mass(&solid, 2e-4).unwrap();
+            let rel = |a: f64, b: f64| (a - b).abs() / b;
+            assert!(
+                rel(mesh.volume, exact.volume) < 2e-5,
+                "{side}: {} vs {}",
+                mesh.volume,
+                exact.volume
+            );
+            assert!(
+                rel(mesh.area, exact.area) < 2e-5,
+                "{side}: area {} vs {}",
+                mesh.area,
+                exact.area
+            );
+        }
+    }
+
+    /// A lip cuts its parent's flat back to where its own bend starts: the
+    /// reference CAD's volume for a 12 tab with a 6 lip, either way.
+    #[test]
+    fn a_lip_cuts_its_parent_back() {
+        let w = r#", "width": {"offset_start": 3, "offset_end": 3}"#;
+        for side in ["up", "down"] {
+            let lip = format!(
+                r#"{{"id": "l", "on": {{"tip": "t"}}, "angle": 90, "length": 6, "side": "{side}",
+                "position": "outside", "datum": "outer"}}"#
+            );
+            let spec = part(&format!("{}, {lip}", tab("t", 3, 12.0, "bend_outside", w)));
+            let exact = crate::fold::exact_mass(&spec).unwrap();
+            assert!(
+                (exact.volume - 11036.389342116932).abs() < 1e-6,
+                "{side}: {}",
+                exact.volume
+            );
+        }
     }
 }

@@ -58,8 +58,8 @@ Made by [Bas Automation Services](https://www.basautomationservices.com).
   cylindrical crown with spherical ends) met straight from the corner. Exact (tori, cones,
   cylinders, spheres); the flat pattern marks the footprint.
 - **Flanges on a cut-out's edge:** a tab bent out of a window (`on: {"cutout": ...}`), any
-  angle and position, up or down, partial or full width; a bend inside the plate gets bend
-  reliefs beside it. The flat holds the tab inside the cut-out; where a full-width tab's side
+  angle and position, up or down, partial or full width, lips on its tip; a bend inside the
+  plate gets bend reliefs beside it. The flat holds the tab inside the cut-out; where a full-width tab's side
   lies along the cut-out's edge the flat has a slit (cut through, nothing taken out: a DXF
   line on the cut layer, counted once in the cut length).
 - **Flanged holes:** a round or rectangular hole's edge pressed out of any flat plate into a

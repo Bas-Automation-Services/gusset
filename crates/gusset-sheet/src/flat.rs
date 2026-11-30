@@ -765,12 +765,11 @@ pub(crate) fn layout_cells(spec: &PartSpec) -> Result<Layout, SheetError> {
             windows.push(step.clone());
             continue;
         }
+        // A lip on a flange on a cut-out (or on its lip) goes with it.
         if let EdgeRef::Tip(parent) = &step.on {
             if windows.iter().any(|w: &crate::hem::Step| &w.id == parent) {
-                return Err(SheetError::Unsupported(format!(
-                    "{}: on the tip of a flange on a cut-out",
-                    step.id
-                )));
+                windows.push(step.clone());
+                continue;
             }
         }
         let (i, start, up) = match &step.on {
