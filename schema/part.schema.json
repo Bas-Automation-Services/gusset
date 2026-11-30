@@ -792,6 +792,27 @@
         "outline"
       ]
     },
+    "CutoutEdge": {
+      "description": "Edge `edge` of base cut-out `cutout`.",
+      "type": "object",
+      "properties": {
+        "cutout": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "edge": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "cutout",
+        "edge"
+      ]
+    },
     "DoubleBend": {
       "description": "Two bends between parallel faces.",
       "oneOf": [
@@ -859,6 +880,19 @@
           "additionalProperties": false,
           "required": [
             "face"
+          ]
+        },
+        {
+          "description": "Edge `edge` of base cut-out `cutout` (from its point `edge` to the\nnext): the flange stands into the cut-out (a tab bent out of a\nwindow). A partial width's offsets run from those two points.",
+          "type": "object",
+          "properties": {
+            "cutout": {
+              "$ref": "#/$defs/CutoutEdge"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "cutout"
           ]
         }
       ]

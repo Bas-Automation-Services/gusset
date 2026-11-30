@@ -276,6 +276,11 @@ pub(crate) fn without_faces(spec: &PartSpec) -> Result<PartSpec, SheetError> {
             },
             EdgeRef::Face(e) => e.clone(),
             EdgeRef::Tip(_) => return Ok(()),
+            EdgeRef::Cutout(_) => {
+                return Err(SheetError::Unsupported(format!(
+                    "{id}: a flange on a cut-out with faces"
+                )))
+            }
         };
         *on = EdgeRef::Base(edge_index(&face, id)?);
         Ok(())

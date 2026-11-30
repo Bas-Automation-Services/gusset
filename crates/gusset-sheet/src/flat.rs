@@ -748,12 +748,26 @@ pub(crate) fn layout_cells(spec: &PartSpec) -> Result<Layout, SheetError> {
     // Per fold: base edge, its flat end.
     let mut fold_ends: Vec<(usize, f64)> = Vec::new();
     let steps = crate::hem::steps(spec)?;
+    // Flanges on a cut-out's edge: laid out after the rest.
+    let mut windows = Vec::new();
     for step in &steps {
         if !occupied.insert(step.on.clone()) {
             return Err(SheetError::Invalid(format!(
                 "{}: its edge already has a flange",
                 step.id
             )));
+        }
+        if let EdgeRef::Cutout(_) = step.on {
+            windows.push(step.clone());
+            continue;
+        }
+        if let EdgeRef::Tip(parent) = &step.on {
+            if windows.iter().any(|w: &crate::hem::Step| &w.id == parent) {
+                return Err(SheetError::Unsupported(format!(
+                    "{}: on the tip of a flange on a cut-out",
+                    step.id
+                )));
+            }
         }
         let (i, start, up) = match &step.on {
             EdgeRef::Base(i) => {
@@ -804,6 +818,7 @@ pub(crate) fn layout_cells(spec: &PartSpec) -> Result<Layout, SheetError> {
                 // Same turning sense as the parent means the same flat bend direction.
                 (i, end, parent_up == (step.side == Side::Up))
             }
+            EdgeRef::Cutout(_) => unreachable!("laid out after the rest"),
             // Resolved to base edges before.
             EdgeRef::Face(e) => {
                 return Err(SheetError::Invalid(format!(
@@ -818,7 +833,7 @@ pub(crate) fn layout_cells(spec: &PartSpec) -> Result<Layout, SheetError> {
         folds.push(Fold {
             flange: step.id.clone(),
             parent: match &step.on {
-                EdgeRef::Base(_) | EdgeRef::Face(_) => None,
+                EdgeRef::Base(_) | EdgeRef::Face(_) | EdgeRef::Cutout(_) => None,
                 EdgeRef::Tip(p) => folds.iter().position(|f| &f.flange == p),
             },
             edge_point: a,
@@ -3003,6 +3018,7 @@ pub(crate) fn layout_cells(spec: &PartSpec) -> Result<Layout, SheetError> {
             a[0], a[1], b[0], b[1]
         )));
     }
+    crate::window::add_flanges(spec, &mut layout, &windows)?;
     simplify(
         &mut layout.flat.outline,
         &mut layout.flat.outline_arcs,
@@ -3293,7 +3309,7 @@ fn signed_area(p: &[P2]) -> f64 {
         .sum::<f64>()
         / 2.0
 }
-fn add(a: P2, b: P2) -> P2 {
+pub(crate) fn add(a: P2, b: P2) -> P2 {
     [a[0] + b[0], a[1] + b[1]]
 }
 fn cross2(a: P2, b: P2) -> f64 {
@@ -3342,13 +3358,13 @@ fn circumcentre(a: P2, b: P2, c: P2) -> P2 {
         [(c[1] * bb - b[1] * cc) / d, (b[0] * cc - c[0] * bb) / d],
     )
 }
-fn sub(a: P2, b: P2) -> P2 {
+pub(crate) fn sub(a: P2, b: P2) -> P2 {
     [a[0] - b[0], a[1] - b[1]]
 }
-fn scale(a: P2, s: f64) -> P2 {
+pub(crate) fn scale(a: P2, s: f64) -> P2 {
     [a[0] * s, a[1] * s]
 }
-fn dot(a: P2, b: P2) -> f64 {
+pub(crate) fn dot(a: P2, b: P2) -> f64 {
     a[0] * b[0] + a[1] * b[1]
 }
 

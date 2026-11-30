@@ -1284,6 +1284,18 @@ pub enum EdgeRef {
     Tip(String),
     /// Edge `edge` of the face with this id (or of "base").
     Face(FaceEdge),
+    /// Edge `edge` of base cut-out `cutout` (from its point `edge` to the
+    /// next): the flange stands into the cut-out (a tab bent out of a
+    /// window). A partial width's offsets run from those two points.
+    Cutout(CutoutEdge),
+}
+
+/// Edge `edge` of base cut-out `cutout`.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CutoutEdge {
+    pub cutout: usize,
+    pub edge: usize,
 }
 
 /// Which way the flange bends. On a base edge: `Up` toward +z. On a tip:
