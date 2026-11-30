@@ -125,6 +125,7 @@ pub fn flat(json: &str) -> Result<String, JsError> {
         "pierces": f.pierces(),
         "bend_count": f.bend_count(),
         "cross_breaks": f.cross_breaks,
+        "slits": f.slits,
         "bends": bends,
     })
     .to_string())

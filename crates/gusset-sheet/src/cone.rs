@@ -213,6 +213,7 @@ impl Section {
             punches: Vec::new(),
             forms: Vec::new(),
             cross_breaks: Vec::new(),
+            slits: Vec::new(),
         }
     }
 

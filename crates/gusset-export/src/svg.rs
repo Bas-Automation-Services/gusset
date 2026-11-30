@@ -74,6 +74,17 @@ pub fn flat_svg_marked(flat: &FlatPattern, marks: &[Vec<[f64; 2]>]) -> String {
         )
         .unwrap();
     }
+    for [a, b] in &flat.slits {
+        writeln!(
+            out,
+            r#"<line class="cut slit" x1="{}" y1="{}" x2="{}" y2="{}" vector-effect="non-scaling-stroke"/>"#,
+            num(a[0]),
+            num(-a[1]),
+            num(b[0]),
+            num(-b[1])
+        )
+        .unwrap();
+    }
     for [a, b] in &flat.cross_breaks {
         writeln!(
             out,

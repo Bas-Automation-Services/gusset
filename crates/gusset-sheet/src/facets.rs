@@ -194,6 +194,7 @@ fn build(
             punches: Vec::new(),
             forms: Vec::new(),
             cross_breaks: Vec::new(),
+            slits: Vec::new(),
         },
         cells: Vec::new(),
         folds,

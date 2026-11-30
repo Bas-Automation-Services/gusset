@@ -31,6 +31,10 @@ pub struct FlatPattern {
     pub forms: Vec<FlatForm>,
     /// Cross break lines, marked only.
     pub cross_breaks: Vec<[P2; 2]>,
+    /// Slits: cuts through the sheet along a line with nothing taken out
+    /// (a tab's side where it lies along a cut-out's edge); each starts on
+    /// a cut-out's edge.
+    pub slits: Vec<[P2; 2]>,
 }
 
 /// Where a formed feature leaves the flat plate.
@@ -1864,6 +1868,7 @@ pub(crate) fn layout_cells(spec: &PartSpec) -> Result<Layout, SheetError> {
             punches: Vec::new(),
             forms: Vec::new(),
             cross_breaks: Vec::new(),
+            slits: Vec::new(),
         },
         cells: Vec::new(),
         folds: folds.clone(),
@@ -2924,6 +2929,7 @@ pub(crate) fn layout_cells(spec: &PartSpec) -> Result<Layout, SheetError> {
                 })
                 .collect(),
             cross_breaks: Vec::new(),
+            slits: Vec::new(),
         },
         cells,
         folds,
@@ -3166,12 +3172,17 @@ impl FlatPattern {
     }
 
     /// Length of the cuts inside the outline, mm: the cut-outs (punch stamps
-    /// included) and the holes.
+    /// included), the slits (each cut once) and the holes.
     pub fn cut_length_inner(&self) -> f64 {
         self.cutouts
             .iter()
             .map(|c| ring_length(&c.points, &c.arcs))
             .sum::<f64>()
+            + self
+                .slits
+                .iter()
+                .map(|[a, b]| dot(sub(*b, *a), sub(*b, *a)).sqrt())
+                .sum::<f64>()
             + self
                 .holes
                 .iter()
@@ -3199,7 +3210,8 @@ impl FlatPattern {
         lines.len()
     }
 
-    /// Closed cuts the laser starts: the outline, each cut-out and each hole.
+    /// Closed cuts the laser starts: the outline, each cut-out and each hole
+    /// (a slit runs on from its cut-out's edge).
     pub fn pierces(&self) -> usize {
         1 + self.cutouts.len() + self.holes.len()
     }

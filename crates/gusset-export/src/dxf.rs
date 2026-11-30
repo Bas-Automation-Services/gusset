@@ -36,6 +36,9 @@ pub fn flat_dxf(flat: &FlatPattern) -> String {
         pair(30, "0.0");
         pair(40, &num(hole.diameter / 2.0));
     }
+    for [a, b] in &flat.slits {
+        line(&mut pair, "Inner", *a, *b);
+    }
     for [a, b] in &flat.cross_breaks {
         line(&mut pair, "CrossBreak", *a, *b);
     }

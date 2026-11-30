@@ -75,7 +75,40 @@ pub(crate) fn add_flanges(
         let at = |t: f64, s: f64| add(a, add(scale(u, t), scale(into, s)));
         let s0 = step.setback;
         let (s1, s2) = (s0 + step.bend_allowance, step.reach());
-        // Its flat must lie in the cut-out, touching it only along the edge.
+        // A side with no offset along a cut-out edge running straight into
+        // the cut-out from that corner: the side lies on it, a slit (the
+        // sheet cut, nothing taken out). Per end (p, q): that edge's length.
+        let along_into = |from: P2, to: P2, k: usize| -> Option<f64> {
+            let e = sub(to, from);
+            let l = dot(e, e).sqrt();
+            let straight = ring.arcs[k].is_none()
+                && (e[0] / l - into[0]).abs() < 1e-9
+                && (e[1] / l - into[1]).abs() < 1e-9;
+            straight.then_some(l)
+        };
+        let before = (j + m - 1) % m;
+        let at_p = (os < EPS)
+            .then(|| along_into(p, ring.points[before], before))
+            .flatten();
+        let at_q = (oe < EPS)
+            .then(|| along_into(q, ring.points[(j + 2) % m], (j + 1) % m))
+            .flatten();
+        for l in [at_p, at_q].into_iter().flatten() {
+            if s2 > l + EPS {
+                return Err(unsupported(
+                    "longer than the cut-out's side its own side lies on",
+                ));
+            }
+        }
+        if (at_p.is_some() || at_q.is_some()) && s0 > EPS {
+            return Err(unsupported(
+                "a full-width flange whose bend starts past its edge",
+            ));
+        }
+        // Which of t0, t1 is p's end.
+        let (p_side, q_side) = if ccw { (t1, t0) } else { (t0, t1) };
+        // Its flat must lie in the cut-out, touching it only along the edge
+        // (and its slits).
         let clear = |pt: P2| {
             crate::cut::inside(pt, &ring.points, &ring.arcs)
                 && (0..m).all(|k| k == j || distance(&ring, k, pt) > 1e-6)
@@ -84,8 +117,22 @@ pub(crate) fn add_flanges(
         let mut ok = true;
         for k in 1..=samples {
             let f = k as f64 / samples as f64;
-            ok &= clear(at(t0, f * s2)) && clear(at(t1, f * s2));
-            ok &= clear(at(t0 + f * (t1 - t0), s2));
+            if at_p.is_none() {
+                ok &= clear(at(p_side, f * s2));
+            }
+            if at_q.is_none() {
+                ok &= clear(at(q_side, f * s2));
+            }
+            if k < samples {
+                ok &= clear(at(t0 + f * (t1 - t0), s2));
+            }
+        }
+        let mut slits = Vec::new();
+        if at_p.is_some() {
+            slits.push([p, add(p, scale(into, s2))]);
+        }
+        if at_q.is_some() {
+            slits.push([q, add(q, scale(into, s2))]);
         }
         // And no other edge reaching into it.
         let rect = [at(t0, 0.0), at(t1, 0.0), at(t1, s2), at(t0, s2)];
@@ -120,6 +167,7 @@ pub(crate) fn add_flanges(
                 cell: s0,
                 flat: s2,
                 rect,
+                slits,
                 relief: relieved.then_some((
                     relief.width,
                     s0 - relief.depth,
@@ -208,7 +256,12 @@ pub(crate) fn add_flanges(
             .iter()
             .position(|r| same(r, &shown))
             .ok_or_else(|| unsupported("its cut-out isn't in the flat as given"))?;
-        layout.flat.cutouts[k] = ccw_of(notched(&ring, &here, |n| n.flat));
+        // A side along the cut-out's edge doubles back on it: a slit.
+        layout.flat.cutouts[k] = despiked(ccw_of(notched(&ring, &here, |n| n.flat)));
+        layout
+            .flat
+            .slits
+            .extend(here.iter().flat_map(|n| n.slits.iter().copied()));
     }
     Ok(())
 }
@@ -226,6 +279,8 @@ struct Notch {
     flat: f64,
     /// The flat's footprint.
     rect: [P2; 4],
+    /// Its sides that lie along the cut-out's edges.
+    slits: Vec<[P2; 2]>,
     /// Beside a bend inside the plate: the reliefs' width, the depth they
     /// reach to (along into, negative) and whether their ends are round.
     relief: Option<(f64, f64, bool)>,
@@ -325,6 +380,38 @@ fn relief(outer: P2, inner: P2, into: P2, bottom: f64, round: bool) -> Vec<(P2, 
         (a, Some(Curve::Arc(crate::flat::Arc { center: c, ccw }))),
         (b, None),
     ]
+}
+
+/// The ring without spikes: a point where a line turns straight back along
+/// itself goes (the run there is a slit, kept apart).
+fn despiked(mut r: Ring) -> Ring {
+    loop {
+        let n = r.points.len();
+        let spike = (0..n).find(|&i| {
+            let (a, b, c) = (
+                r.points[(i + n - 1) % n],
+                r.points[i],
+                r.points[(i + 1) % n],
+            );
+            let (e, f) = (sub(b, a), sub(c, b));
+            r.arcs[(i + n - 1) % n].is_none()
+                && r.arcs[i].is_none()
+                && (e[0] * f[1] - e[1] * f[0]).abs() < 1e-9 * (dot(e, e) * dot(f, f)).sqrt()
+                && dot(e, f) < 0.0
+        });
+        let Some(i) = spike else {
+            return r;
+        };
+        r.points.remove(i);
+        r.arcs.remove(i);
+        // A spike that came back to where it started leaves a repeated point.
+        let n = r.points.len();
+        let (a, b) = (r.points[(i + n - 1) % n], r.points[i % n]);
+        if dot(sub(b, a), sub(b, a)) < EPS * EPS {
+            r.points.remove(i % n);
+            r.arcs.remove(i % n);
+        }
+    }
 }
 
 /// Whether two convex quads overlap (one's boundary inside the other).
@@ -498,7 +585,8 @@ mod tests {
         // meeting.
         let narrow = r#", "width": {"offset_start": 1, "offset_end": 3}"#;
         assert!(unsupported(part(&tab("t", 3, 12.0, "inside", narrow))));
-        assert!(unsupported(part(&tab("t", 3, 12.0, "bend_outside", ""))));
+        // A full width with its bend inside the plate: no room for reliefs.
+        assert!(unsupported(part(&tab("t", 3, 12.0, "inside", ""))));
         assert!(unsupported(part(&tab("t", 3, 40.0, "bend_outside", w))));
         assert!(unsupported(part(&format!(
             "{}, {}",
@@ -559,5 +647,43 @@ mod tests {
                 exact.area
             );
         }
+    }
+
+    /// The full edge: the tab's sides lie on the window's, slits in the flat
+    /// (each cut once); folded, the tab's sides and the window's walls stay
+    /// whole faces, touching across the slit, as the reference CAD has them.
+    #[test]
+    fn a_full_width_window_flange_slits_its_sides() {
+        let spec = part(&tab("t", 3, 12.0, "bend_outside", ""));
+        let flat = crate::flat::flat_pattern(&spec).unwrap();
+        assert_eq!(
+            flat.cutouts[0].points.len(),
+            4,
+            "{:?}",
+            flat.cutouts[0].points
+        );
+        assert_eq!(flat.slits.len(), 2);
+        let reach = 52.39822971502571 - 40.0;
+        for [a, b] in &flat.slits {
+            let l = ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2)).sqrt();
+            assert!((l - reach).abs() < 1e-9, "{l}");
+        }
+        let inner = 2.0 * (30.0 - reach) + 60.0 + 2.0 * reach;
+        assert!((flat.cut_length_inner() - inner).abs() < 1e-9);
+        let exact = crate::fold::exact_mass(&spec).unwrap();
+        assert!(
+            (exact.volume - 10962.743338823086).abs() < 1e-9,
+            "{}",
+            exact.volume
+        );
+        assert!(
+            (exact.area - 11893.592894744615).abs() < 1e-9,
+            "{}",
+            exact.area
+        );
+        let solid = crate::fold::fold(&spec).unwrap();
+        assert_eq!(solid.topology.faces.len(), 18);
+        let mesh = crate::fold::mass(&solid, 2e-4).unwrap();
+        assert!((mesh.volume - exact.volume).abs() / exact.volume < 2e-5);
     }
 }
