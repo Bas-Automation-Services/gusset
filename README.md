@@ -1,13 +1,56 @@
 # Gusset
 
-An open sheet metal kernel in Rust. Describe a part as JSON (a base plate and its flanges,
-hems, contour flanges, folds, faces joined by bends, holes and cut-outs) and Gusset gives you the folded solid, the
-flat pattern and its measurements, as STEP, DXF, SVG, a mesh or numbers.
+An open sheet metal kernel in Rust: describe a part as JSON, get the folded solid, the flat
+pattern and its measurements.
 
-Gusset is exact: the folded solid is an analytic B-rep, its mass properties are integrated, not
-meshed. What it doesn't build yet it refuses with a clear message; it never approximates.
+Folding, unfolding and measuring sheet metal is something only CAD packages do. Software that
+quotes, nests or configures sheet metal parts needs a CAD licence and its API for it, and so
+does a web page or an AI agent. Gusset does it as a library: in Rust, in the browser, from C or
+.NET, or as an MCP server.
+
+**[Try it in your browser](https://bas-automation-services.github.io/gusset/)**: edit a part,
+see it folded and flat as you type.
+
+[![Gusset Workbench: a part as JSON, folded in 3D, its flat pattern, bend table and shop checks](docs/workbench.png)](https://bas-automation-services.github.io/gusset/)
+
+- **Folded solid** as an exact B-rep, exported as STEP or a mesh
+- **Flat pattern** as DXF or SVG, by K-factor or a bend table, with bend lines, bend order and notes
+- **Measurements:** volume, surface area and centre of mass, integrated (not meshed); for
+  quoting, the blank's smallest box, cut length, pierces and bend count
+- **Features:** flanges, hems, contour flanges, folds, jogs, faces joined by bends, rolled cones,
+  lofts, holes, cut-outs, punches, embosses, louvers, flanged holes, gussets, tabs and slots
+- **Shop checks** for bend radius, leg length and hole distances, and parts that fold into
+  themselves refused with the place they clash
+- **Never approximates:** what it can't build yet, it refuses with a clear message
 
 Made by [Bas Automation Services](https://www.basautomationservices.com).
+
+## Quick start
+
+In JavaScript, from npm ([`gusset-wasm`](https://www.npmjs.com/package/gusset-wasm)):
+
+```js
+import init, { flat, flatDxf, step } from "gusset-wasm";
+await init(); // in Node: init({ module_or_path: <the .wasm file's bytes> })
+
+const part = JSON.stringify({
+  id: "bracket", thickness: 2, bend_radius: 2, k_factor: 0.4,
+  base: { outline: [[0, 0], [100, 0], [100, 60], [0, 60]],
+          holes: [{ center: [50, 30], diameter: 8 }] },
+  flanges: [{ id: "f", on: { base: 2 }, angle: 90, length: 30,
+              datum: "outer", position: "outside", side: "up" }]
+});
+console.log(flat(part));   // blank size and bends
+const dxf = flatDxf(part); // flat pattern
+const stp = step(part);    // folded solid
+```
+
+In Rust, from this repository:
+
+    cargo add --git https://github.com/Bas-Automation-Services/gusset gusset-sheet gusset-export
+
+For an AI agent: build `gusset-mcp` and add it as an MCP server
+([crates/gusset-mcp](crates/gusset-mcp/README.md)).
 
 ## What it builds
 
@@ -92,22 +135,11 @@ Made by [Bas Automation Services](https://www.basautomationservices.com).
 
 ## A part
 
-```json
-{
-  "id": "bracket",
-  "thickness": 2, "bend_radius": 2, "k_factor": 0.4,
-  "base": {
-    "outline": [[0, 0], [100, 0], [100, 60], [0, 60]],
-    "holes": [{ "center": [50, 30], "diameter": 8 }]
-  },
-  "flanges": [{
-    "id": "f", "on": { "base": 2 }, "angle": 90, "length": 30,
-    "datum": "outer", "position": "outside", "side": "up"
-  }]
-}
-```
-
-Millimetres and degrees. The full description is `schema/part.schema.json`.
+The bracket in the quick start is a 2 mm plate of 100 x 60 with an 8 mm hole in the middle,
+and a 30 mm flange bent up 90 degrees along base edge 2. A part is a base plate and the
+features built on it, in millimetres and degrees; the full description is
+[`schema/part.schema.json`](schema/part.schema.json), and the
+[demo](https://bas-automation-services.github.io/gusset/) has 18 example parts to start from.
 
 ## Crates
 
@@ -117,6 +149,7 @@ Millimetres and degrees. The full description is `schema/part.schema.json`.
 | `gusset-export` | Flat pattern as DXF and SVG (bend notes, punch marks); the folded part as STEP AP214 |
 | `gusset-wasm` | All of it for the browser (wasm-bindgen): flat DXF/SVG, STEP, mesh, mass, checks, clashes |
 | `gusset-capi` | A C library (`gusset.dll`): `include/gusset.h`, and `dotnet/Gusset.cs` for .NET 8 |
+| `gusset-mcp` | An MCP server over stdio, so AI agents can model parts: `build_part`, `flat_svg`, `part_schema` |
 
 ```rust
 let part: PartSpec = serde_json::from_str(json)?;
@@ -133,9 +166,7 @@ File.WriteAllText("flat.dxf", Gusset.FlatDxf(json));
 
 ## Demo
 
-**Try it: https://bas-automation-services.github.io/gusset/**
-
-`demo/` is a static page that runs the kernel as WebAssembly: edit a part, see it folded
+`demo/` is the static page behind the [live demo](https://bas-automation-services.github.io/gusset/) that runs the kernel as WebAssembly: edit a part, see it folded
 and flat, its mass, bend table and shop checks. A part that folds into itself shows the
 clash in red, folded and flat.
 
