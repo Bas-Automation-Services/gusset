@@ -1200,7 +1200,7 @@
       ]
     },
     "Facets": {
-      "description": "How many facets a press-brake cone gets: the fewest at which every facet\nkeeps within the limit, measured on the larger arc.",
+      "description": "How many facets a press-brake cone gets: a number of bends, or the fewest\nfacets at which every facet keeps within a limit, measured on the larger\narc.",
       "oneOf": [
         {
           "description": "The most a facet's chord lies off its arc (mm).",
@@ -1242,6 +1242,21 @@
           "additionalProperties": false,
           "required": [
             "facet_distance"
+          ]
+        },
+        {
+          "description": "The number of bends: one facet more, each spanning the same angle.",
+          "type": "object",
+          "properties": {
+            "bends": {
+              "type": "integer",
+              "format": "uint",
+              "minimum": 0
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "bends"
           ]
         }
       ]

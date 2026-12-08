@@ -529,4 +529,17 @@ mod tests {
         }
         assert_eq!(ChordTolerance(0.0).count(1.0, 50.0), None);
     }
+
+    /// A bend count gives the same part as the facet angle that divides the
+    /// sweep into one more facet.
+    #[test]
+    fn a_bend_count_is_the_facet_angle_that_divides_the_sweep() {
+        use Facets::*;
+        for (sweep, bends) in [(180.0, 5), (120.0, 1), (270.0, 13), (90.0, 0)] {
+            let angle = sweep / (2.0 * (bends + 1) as f64);
+            let count = |f: Facets| f.count(f64::to_radians(sweep), 50.0);
+            assert_eq!(count(Bends(bends)), Some(bends + 1));
+            assert_eq!(count(Bends(bends)), count(FacetAngle(angle)), "{sweep} {bends}");
+        }
+    }
 }

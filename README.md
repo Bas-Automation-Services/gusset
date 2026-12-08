@@ -75,7 +75,7 @@ For an AI agent: build `gusset-mcp` and add it as an MCP server
   between them, or a straight line rolled around an axis), material on either side, unrolled
   on its neutral surface; holes, cut-outs and punches cut in the flat, also across its edges
   as notches and however far round the axis, their walls square to the rolled sheet.
-  Or made on a press brake: planar facets joined by bends, as many as a chord tolerance,
+  Or made on a press brake (step bent): planar facets joined by bends, as many as a bend count, chord tolerance,
   facet angle or facet distance asks for, each bend's ends cut exactly where the arcs lie;
   holes, cut-outs and punches cut in the flat across facets and bends alike.
 - **Lofts** between two open polylines (a rectangle to a smaller or shifted one, an open U, any

@@ -1103,8 +1103,9 @@ pub struct Cone {
     pub facets: Option<Facets>,
 }
 
-/// How many facets a press-brake cone gets: the fewest at which every facet
-/// keeps within the limit, measured on the larger arc.
+/// How many facets a press-brake cone gets: a number of bends, or the fewest
+/// facets at which every facet keeps within a limit, measured on the larger
+/// arc.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Facets {
@@ -1115,6 +1116,8 @@ pub enum Facets {
     FacetAngle(f64),
     /// The longest a facet's chord is (mm).
     FacetDistance(f64),
+    /// The number of bends: one facet more, each spanning the same angle.
+    Bends(usize),
 }
 
 impl Facets {
@@ -1124,6 +1127,7 @@ impl Facets {
             Facets::ChordTolerance(c) if c > 0.0 => 2.0 * (1.0 - c / radius).max(-1.0).acos(),
             Facets::FacetAngle(a) if a > 0.0 => 2.0 * a.to_radians(),
             Facets::FacetDistance(d) if d > 0.0 => 2.0 * (d / (2.0 * radius)).min(1.0).asin(),
+            Facets::Bends(n) => return Some(n + 1),
             _ => return None,
         };
         Some(((sweep / span - 1e-9).ceil() as usize).max(1))
