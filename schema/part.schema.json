@@ -583,6 +583,17 @@
             "minItems": 2
           }
         },
+        "step": {
+          "description": "Every arc of the profile made as several small bends (step or bump\nbending).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StepBend"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "width": {
           "description": "Partial width on a base edge, with bend reliefs as for a flange; the\nfull edge when absent.",
           "anyOf": [
@@ -1258,6 +1269,20 @@
           "required": [
             "bends"
           ]
+        },
+        {
+          "description": "The most flat length from one bend to the next, or from the sheet's\nend to its first bend: between their centre lines' ends on the larger\narc, in the flat (mm).",
+          "type": "object",
+          "properties": {
+            "pitch": {
+              "type": "number",
+              "format": "double"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "pitch"
+          ]
         }
       ]
     },
@@ -1313,6 +1338,17 @@
         },
         "side": {
           "$ref": "#/$defs/Side"
+        },
+        "step": {
+          "description": "Made as several small bends (step or bump bending) instead of one\nbend of this radius.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StepBend"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "tip_corners": {
           "description": "Both corners of its free tip rounded or chamfered, where the flange's ends are square to it.",
@@ -1463,6 +1499,17 @@
         },
         "side": {
           "$ref": "#/$defs/Side"
+        },
+        "step": {
+          "description": "Made as several small bends (step or bump bending) instead of one\nbend of this radius.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StepBend"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
@@ -1945,6 +1992,17 @@
             "minItems": 2
           }
         },
+        "step": {
+          "description": "Every arc made as several small bends (step or bump bending).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StepBend"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "width": {
           "description": "Run along +x from x = 0.",
           "type": "number",
@@ -2141,6 +2199,62 @@
         "up",
         "down"
       ]
+    },
+    "StepBend": {
+      "description": "A bend of radius R through angle A made on a press brake as n small bends\n(hits) of A / n each, with flat facets between them: each facet touches\nthe arc of R at its middle, so the legs before and after stay where the\nsingle bend puts them. R is the bend's own radius: a flange's or fold's\ninner radius, an arc's radius on the profile. Give exactly one of\n`bends`, `chord_tolerance`, `facet_angle`, `facet_distance` and `pitch`:\nthe fewest hits within it.",
+      "type": "object",
+      "properties": {
+        "bends": {
+          "description": "The number of hits.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 0
+        },
+        "chord_tolerance": {
+          "description": "The most a corner between facets lies outside the arc of R (mm).",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "facet_angle": {
+          "description": "The most a facet turns from the arc at its ends (degrees): half a\nhit's angle.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "facet_distance": {
+          "description": "The longest a facet is, corner to corner on the arc's face (mm).",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "pitch": {
+          "description": "The most flat length from one hit's centre line to the next (mm).",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "radius": {
+          "description": "Inner radius of each hit; the part's bend radius when absent (for a\ncontour, its own bend radius if it has one).",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        }
+      },
+      "additionalProperties": false
     },
     "TabSlot": {
       "description": "Tabs on a flange's tip and slots where that tip lands on a face of the\nsame part (a self-locating box). Folded, the tip must stand a gap off the\nface (touching, the two would be one) and meet it square on; the tabs\nreach through their slots.",

@@ -75,8 +75,8 @@ For an AI agent: build `gusset-mcp` and add it as an MCP server
   between them, or a straight line rolled around an axis), material on either side, unrolled
   on its neutral surface; holes, cut-outs and punches cut in the flat, also across its edges
   as notches and however far round the axis, their walls square to the rolled sheet.
-  Or made on a press brake (step bent): planar facets joined by bends, as many as a bend count, chord tolerance,
-  facet angle or facet distance asks for, each bend's ends cut exactly where the arcs lie;
+  Or made on a press brake (step bent): planar facets joined by bends, as many as a bend
+  count, chord tolerance, facet angle, facet distance or pitch asks for, each bend's ends cut exactly where the arcs lie;
   holes, cut-outs and punches cut in the flat across facets and bends alike.
 - **Lofts** between two open polylines (a rectangle to a smaller or shifted one, an open U, any
   convex polygon open at a gap), made on a press brake: a planar facet between each pair of
@@ -84,6 +84,10 @@ For an AI agent: build `gusset-mcp` and add it as an MCP server
   ends cut exactly where the polylines lie; holes, cut-outs and punches in the flat.
 - **Folds** along a line across the plate or a flange, nested, at any angle to the outline; **jogs**
   (Z-steps by an offset).
+- **Step (bump) bending:** a flange's bend, an arc in a contour flange or profile, or a fold
+  made as small bends with flat facets between them, as many as a bend count, chord
+  tolerance, facet angle, facet distance or pitch asks for. The facets touch the arc, so a
+  flange's or contour's legs stay where the single bend puts them; a fold keeps its blank.
 - **Faces joined by bends:** plates on planes of their own, anywhere in 3D, each joined to the
   base or an earlier face by a bend between two parallel edges. The faces are extended or
   trimmed to meet the bend, with bend reliefs where a face carries on beside it. Faces at an

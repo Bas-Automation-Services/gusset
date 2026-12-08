@@ -118,6 +118,7 @@ pub(crate) fn without_faces(spec: &PartSpec) -> Result<PartSpec, SheetError> {
                 bend_radius: Some(s.radius),
                 k_factor: bend.k_factor,
                 bounded: true,
+                step: None,
             });
         }
         let end = plan.offset - plan.e_c;

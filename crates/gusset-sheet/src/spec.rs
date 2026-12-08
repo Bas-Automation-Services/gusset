@@ -374,6 +374,10 @@ pub struct FoldLine {
     /// Otherwise the line runs on across the part.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub bounded: bool,
+    /// Made as several small bends (step or bump bending) instead of one
+    /// bend of this radius.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step: Option<StepBend>,
 }
 
 /// Where the bend sits relative to a fold line.
@@ -426,6 +430,10 @@ pub struct Contour {
     /// before, mitered at the corners between them. Full width only.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub along: Vec<usize>,
+    /// Every arc of the profile made as several small bends (step or bump
+    /// bending).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step: Option<StepBend>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -1071,6 +1079,9 @@ pub struct Profile {
     pub material: Hand,
     /// Run along +x from x = 0.
     pub width: f64,
+    /// Every arc made as several small bends (step or bump bending).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step: Option<StepBend>,
 }
 
 /// A part rolled to a cone or cylinder segment around the z axis: the sheet
@@ -1118,6 +1129,10 @@ pub enum Facets {
     FacetDistance(f64),
     /// The number of bends: one facet more, each spanning the same angle.
     Bends(usize),
+    /// The most flat length from one bend to the next, or from the sheet's
+    /// end to its first bend: between their centre lines' ends on the larger
+    /// arc, in the flat (mm).
+    Pitch(f64),
 }
 
 impl Facets {
@@ -1128,9 +1143,58 @@ impl Facets {
             Facets::FacetAngle(a) if a > 0.0 => 2.0 * a.to_radians(),
             Facets::FacetDistance(d) if d > 0.0 => 2.0 * (d / (2.0 * radius)).min(1.0).asin(),
             Facets::Bends(n) => return Some(n + 1),
+            // Found by laying the cone out (`facets`).
             _ => return None,
         };
         Some(((sweep / span - 1e-9).ceil() as usize).max(1))
+    }
+}
+
+/// A bend of radius R through angle A made on a press brake as n small bends
+/// (hits) of A / n each, with flat facets between them: each facet touches
+/// the arc of R at its middle, so the legs before and after stay where the
+/// single bend puts them. R is the bend's own radius: a flange's or fold's
+/// inner radius, an arc's radius on the profile. Give exactly one of
+/// `bends`, `chord_tolerance`, `facet_angle`, `facet_distance` and `pitch`:
+/// the fewest hits within it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct StepBend {
+    /// The number of hits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bends: Option<usize>,
+    /// The most a corner between facets lies outside the arc of R (mm).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chord_tolerance: Option<f64>,
+    /// The most a facet turns from the arc at its ends (degrees): half a
+    /// hit's angle.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub facet_angle: Option<f64>,
+    /// The longest a facet is, corner to corner on the arc's face (mm).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub facet_distance: Option<f64>,
+    /// The most flat length from one hit's centre line to the next (mm).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pitch: Option<f64>,
+    /// Inner radius of each hit; the part's bend radius when absent (for a
+    /// contour, its own bend radius if it has one).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub radius: Option<f64>,
+}
+
+impl StepBend {
+    /// The one limit given.
+    pub fn rule(&self) -> Option<Facets> {
+        let rules = [
+            self.bends.map(Facets::Bends),
+            self.chord_tolerance.map(Facets::ChordTolerance),
+            self.facet_angle.map(Facets::FacetAngle),
+            self.facet_distance.map(Facets::FacetDistance),
+            self.pitch.map(Facets::Pitch),
+        ];
+        let mut given = rules.into_iter().flatten();
+        let rule = given.next()?;
+        given.next().is_none().then_some(rule)
     }
 }
 
@@ -1217,6 +1281,10 @@ pub struct Flange {
     /// K-factor for this feature's bends, in place of the part's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub k_factor: Option<f64>,
+    /// Made as several small bends (step or bump bending) instead of one
+    /// bend of this radius.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step: Option<StepBend>,
 }
 
 /// A cut across a sheet corner.

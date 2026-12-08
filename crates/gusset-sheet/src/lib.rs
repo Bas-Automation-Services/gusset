@@ -13,6 +13,7 @@ mod foldline;
 mod hem;
 mod profile;
 mod rib;
+mod step;
 pub mod section;
 pub mod spec;
 mod tabs;

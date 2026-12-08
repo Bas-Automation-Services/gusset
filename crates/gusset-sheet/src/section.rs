@@ -107,6 +107,7 @@ mod tests {
             tip_corners: None,
             bend_radius: None,
             k_factor: None,
+            step: None,
         }
     }
 

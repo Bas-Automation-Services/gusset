@@ -35,29 +35,70 @@ pub(crate) fn mass(spec: &PartSpec) -> Option<Result<Mass, SheetError>> {
 fn faceted(spec: &PartSpec) -> Option<Result<(Layout, Rigid), SheetError>> {
     if let Some(loft) = &spec.base.loft {
         return Some(
-            loft_corners(spec, loft).and_then(|(p, q)| build(spec, &p, &q, loft.material, "loft")),
+            loft_corners(spec, loft)
+                .and_then(|(p, q)| build(spec, &p, &q, loft.material, "loft"))
+                .map(|(layout, place, _)| (layout, place)),
         );
     }
     let cone = spec.base.cone.as_ref()?;
     let facets = cone.facets?;
-    Some(
-        cone_corners(spec, cone, facets)
-            .and_then(|(p, q)| build(spec, &p, &q, cone.material, "cone")),
-    )
+    Some(cone_facets(spec, cone, facets))
 }
 
-/// The facets' corners on the two arcs, at equal angles.
-fn cone_corners(
-    spec: &PartSpec,
-    cone: &Cone,
-    facets: Facets,
-) -> Result<(Vec<P3>, Vec<P3>), SheetError> {
+/// A press-brake cone with as many facets as its limit asks for. A pitch is
+/// found by laying it out: the fewest facets at which no two neighbouring
+/// bends (or a bend and the sheet's end) lie further apart on the larger arc.
+fn cone_facets(spec: &PartSpec, cone: &Cone, facets: Facets) -> Result<(Layout, Rigid), SheetError> {
     crate::cone::check(spec, cone)?;
-    let [r0, r1] = cone.radii;
+    let invalid = || SheetError::Invalid("cone: the facets' limit must be positive".into());
+    let built = |n: usize| {
+        let (p, q) = cone_corners(cone, n);
+        build(spec, &p, &q, cone.material, "cone")
+    };
+    let Facets::Pitch(pitch) = facets else {
+        let [r0, r1] = cone.radii;
+        let n = facets
+            .count(cone.sweep.to_radians(), r0.max(r1))
+            .ok_or_else(invalid)?;
+        return built(n).map(|(layout, place, _)| (layout, place));
+    };
+    if !(pitch > 0.0) {
+        return Err(invalid());
+    }
+    let larger = usize::from(cone.radii[1] > cone.radii[0]);
+    // Within the pitch; a layout that fails has too many facets.
+    let fits = |n: usize| {
+        built(n).map_or(true, |(_, _, stations)| {
+            stations[larger]
+                .windows(2)
+                .all(|w| {
+                    let d = sub2(w[1], w[0]);
+                    d[0].hypot(d[1]) <= pitch + EPS
+                })
+        })
+    };
+    let mut hi = 1;
+    while !fits(hi) {
+        hi *= 2;
+        if hi > 1 << 16 {
+            return Err(SheetError::Invalid("cone: the pitch needs too many facets".into()));
+        }
+    }
+    let mut lo = hi / 2;
+    while hi - lo > 1 {
+        let mid = (lo + hi) / 2;
+        if fits(mid) {
+            hi = mid;
+        } else {
+            lo = mid;
+        }
+    }
+    built(hi).map(|(layout, place, _)| (layout, place))
+}
+
+/// The corners of n facets on the two arcs, at equal angles.
+fn cone_corners(cone: &Cone, n: usize) -> (Vec<P3>, Vec<P3>) {
     let sweep = cone.sweep.to_radians();
-    let n = facets
-        .count(sweep, r0.max(r1))
-        .ok_or_else(|| SheetError::Invalid("cone: the facets' limit must be positive".into()))?;
     let corners = |radius: f64, z: f64| {
         (0..=n)
             .map(|i| {
@@ -66,7 +107,8 @@ fn cone_corners(
             })
             .collect()
     };
-    Ok((corners(r0, 0.0), corners(r1, cone.height)))
+    let [r0, r1] = cone.radii;
+    (corners(r0, 0.0), corners(r1, cone.height))
 }
 
 /// The polylines' corners, after checking matching segments run the same
@@ -114,7 +156,7 @@ fn build(
     qs: &[P3],
     material: Radial,
     what: &str,
-) -> Result<(Layout, Rigid), SheetError> {
+) -> Result<(Layout, Rigid, [Vec<P2>; 2]), SheetError> {
     let (t, r, k) = (spec.thickness, spec.bend_radius, spec.k_factor);
     let n = ps.len() - 1;
     let h = qs[0][2];
@@ -318,12 +360,19 @@ fn build(
             up: false,
         });
     }
+    // Along each arc: the sheet's ends and the bends' centre lines between.
+    let stations = [0, 1].map(|side| {
+        let mut points = vec![corners(0)[if side == 0 { 0 } else { 3 }]];
+        points.extend(layout.flat.bends.iter().map(|b| b.line[side]));
+        points.push(corners(n - 1)[if side == 0 { 1 } else { 2 }]);
+        points
+    });
     // A cylinder's facets line up in the flat.
     crate::flat::simplify(&mut outline, &mut arcs, true);
     layout.flat.outline = outline;
     layout.flat.outline_arcs = arcs;
     crate::cut::cut_sheet(spec, &mut layout)?;
-    Ok((layout, place))
+    Ok((layout, place, stations))
 }
 
 /// A bend's end: straight across a cylinder's bends.
@@ -528,6 +577,43 @@ mod tests {
             assert_eq!(got, counts, "{rule:?}");
         }
         assert_eq!(ChordTolerance(0.0).count(1.0, 50.0), None);
+    }
+
+    /// A pitch: the fewest facets at which neighbouring bends, and the
+    /// sheet's ends and their bends, lie within it on the larger arc.
+    #[test]
+    fn a_pitch_gives_the_fewest_facets_within_it() {
+        use Facets::*;
+        // Spacings between bends on the larger arc (bottom, or top when larger).
+        let spacings = |spec: &PartSpec, side: usize| {
+            let flat = crate::flat::flat_pattern(spec).unwrap();
+            let mut ends: Vec<P2> = flat.bends.iter().map(|b| b.line[side]).collect();
+            ends.sort_by(|a, b| a[0].total_cmp(&b[0]));
+            ends.windows(2).map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1])).collect::<Vec<_>>()
+        };
+        for (radii, sweep, material, side) in [
+            ([50.0, 50.0], 180.0, Radial::Outside, 0),
+            ([50.0, 30.0], 120.0, Radial::Inside, 0),
+            ([30.0, 50.0], 120.0, Radial::Outside, 1),
+        ] {
+            for pitch in [6.0, 11.0, 25.0] {
+                let spec = part(radii, 60.0, sweep, material, Pitch(pitch));
+                let bends = crate::flat::flat_pattern(&spec).unwrap().bends.len();
+                assert!(spacings(&spec, side).iter().all(|d| *d <= pitch + 1e-9));
+                // One bend fewer is too far apart somewhere (ends included).
+                let fewer = part(radii, 60.0, sweep, material, Bends(bends - 1));
+                let pitch_of = |spec: &PartSpec| {
+                    let cone = spec.base.cone.as_ref().unwrap();
+                    let (p, q) = cone_corners(cone, bends);
+                    let (_, _, stations) = build(spec, &p, &q, cone.material, "cone").unwrap();
+                    stations[side]
+                        .windows(2)
+                        .map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]))
+                        .fold(0.0, f64::max)
+                };
+                assert!(pitch_of(&fewer) > pitch, "{radii:?} {pitch}: {bends} bends");
+            }
+        }
     }
 
     /// A bend count gives the same part as the facet angle that divides the

@@ -39,6 +39,7 @@ impl PartSpec {
                 bend_radius: None,
                 k_factor: None,
                 bounded: false,
+                step: None,
             };
             let back = if j.side == Side::Up {
                 Side::Down
@@ -118,6 +119,9 @@ impl PartSpec {
         if !self.jogs.is_empty() {
             return Ok(Cow::Owned(self.without_jogs()?.resolved()?.into_owned()));
         }
+        if self.has_steps() {
+            return Ok(Cow::Owned(self.without_steps()?.resolved()?.into_owned()));
+        }
         if self.contours.iter().any(|c| !c.along.is_empty()) {
             return Ok(Cow::Owned(self.without_along()?.resolved()?.into_owned()));
         }
@@ -173,6 +177,7 @@ impl PartSpec {
                 bend_radius: None,
                 k_factor: None,
                 along: Vec::new(),
+                step: None,
             }
         };
         let mut contours = Vec::new();
