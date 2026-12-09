@@ -12,6 +12,10 @@ use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize};
 use std::path::Path;
 
+pub mod planes;
+use planes::{cross, dot, sub, Planes, Point, V3};
+pub use planes::{Grid, PlaneSpec};
+
 /// An assembly as written in `assembly.json`.
 #[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -19,6 +23,11 @@ pub struct AssemblySpec {
     pub id: String,
     /// The parts, inline or from a file. Instances name them by their `id`.
     pub parts: Vec<PartEntry>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grid: Option<Grid>,
+    /// Named planes to place instances by (`XY`, `XZ` and `YZ` are built in).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub planes: Vec<PlaneSpec>,
     pub instances: Vec<InstanceSpec>,
 }
 
@@ -51,8 +60,10 @@ impl<'de> Deserialize<'de> for PartEntry {
     }
 }
 
-/// One placed copy of a part: the part's own axes put at `origin`, its x
-/// axis along `x` and its z axis (the base's normal) along `z`, in mm.
+/// One placed copy of a part: the part's own axes put at `origin` (or
+/// `at`), its x axis along `x` and its z axis (the base's normal) along `z`.
+/// `on` a plane, z is the plane's normal and x the plane's x. Unset: the
+/// assembly's (or the plane's) origin and axes.
 #[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct InstanceSpec {
@@ -61,21 +72,20 @@ pub struct InstanceSpec {
     /// Default `<part>:<n>`, numbered per part from 1 in file order.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
-    #[serde(default)]
-    pub origin: [f64; 3],
-    #[serde(default = "x_axis")]
-    pub x: [f64; 3],
-    /// Square to `x`.
-    #[serde(default = "z_axis")]
-    pub z: [f64; 3],
-}
-
-fn x_axis() -> [f64; 3] {
-    [1.0, 0.0, 0.0]
-}
-
-fn z_axis() -> [f64; 3] {
-    [0.0, 0.0, 1.0]
+    /// A named plane: sets z (so no `z`), and x unless `x` or `toward`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on: Option<String>,
+    /// Coordinates in mm or a point's name; `at` is the same.
+    #[serde(default, alias = "at", skip_serializing_if = "Option::is_none")]
+    pub origin: Option<Point>,
+    /// Square to z.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub x: Option<V3>,
+    /// x points at this point, seen along z (instead of `x`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub toward: Option<Point>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub z: Option<V3>,
 }
 
 /// An assembly with its files read and its instances checked.
@@ -83,6 +93,7 @@ fn z_axis() -> [f64; 3] {
 pub struct Assembly {
     pub id: String,
     pub parts: Vec<PartSpec>,
+    pub planes: Planes,
     pub instances: Vec<Instance>,
 }
 
@@ -128,6 +139,9 @@ impl AssemblySpec {
         if let Some(id) = repeated(parts.iter().map(|p| p.id.as_str())) {
             return Err(SheetError::Invalid(format!("part `{id}` is listed twice")));
         }
+        let mut specs = self.grid.as_ref().map(Grid::planes).unwrap_or_default();
+        specs.extend(self.planes.iter().cloned());
+        let planes = Planes::new(&specs)?;
         let mut placed = vec![0; parts.len()];
         let instances = self
             .instances
@@ -147,7 +161,8 @@ impl AssemblySpec {
                     .name
                     .clone()
                     .unwrap_or_else(|| format!("{}:{}", spec.part, placed[part]));
-                let frame = frame(spec, &name)?;
+                let frame = frame(spec, &planes)
+                    .map_err(|e| SheetError::Invalid(format!("instance `{name}`: {e}")))?;
                 Ok(Instance { name, part, frame })
             })
             .collect::<Result<Vec<_>, SheetError>>()?;
@@ -159,6 +174,7 @@ impl AssemblySpec {
         Ok(Assembly {
             id: self.id.clone(),
             parts,
+            planes,
             instances,
         })
     }
@@ -169,15 +185,37 @@ fn repeated<'a>(names: impl Iterator<Item = &'a str>) -> Option<&'a str> {
     names.into_iter().find(|name| !seen.insert(*name))
 }
 
-fn frame(spec: &InstanceSpec, name: &str) -> Result<Frame3, SheetError> {
-    let length = |v: [f64; 3]| v.iter().map(|c| c * c).sum::<f64>().sqrt();
-    let dot: f64 = (0..3).map(|i| spec.x[i] * spec.z[i]).sum();
-    if dot.abs() > 1e-9 * length(spec.x) * length(spec.z) {
-        return Err(SheetError::Invalid(format!(
-            "instance `{name}`: x and z are not square"
-        )));
+fn frame(spec: &InstanceSpec, planes: &Planes) -> Result<Frame3, SheetError> {
+    let invalid = |m: &str| Err(SheetError::Invalid(m.into()));
+    let plane = spec.on.as_deref().map(|on| planes.plane(on)).transpose()?;
+    if plane.is_some() && spec.z.is_some() {
+        return invalid("`on` sets z: give one of them");
     }
-    Ok(Frame3::from_axis(spec.origin, spec.z, spec.x)?)
+    if spec.toward.is_some() && spec.x.is_some() {
+        return invalid("give one of `x` and `toward`");
+    }
+    let origin = match &spec.origin {
+        Some(p) => planes.point(p)?,
+        None => plane.map_or([0.0; 3], |f| f.origin),
+    };
+    let z = spec.z.or(plane.map(|f| f.z)).unwrap_or([0.0, 0.0, 1.0]);
+    let x = match &spec.toward {
+        // Along z the component of the way there that is square to z.
+        Some(p) => {
+            let d = sub(planes.point(p)?, origin);
+            let x = cross(cross(z, d), z);
+            if dot(x, x).sqrt() <= 1e-9 * dot(d, d).sqrt() {
+                return invalid("`toward` lies along z from the origin");
+            }
+            x
+        }
+        None => spec.x.or(plane.map(|f| f.x)).unwrap_or([1.0, 0.0, 0.0]),
+    };
+    let length = |v: V3| dot(v, v).sqrt();
+    if dot(x, z).abs() > 1e-9 * length(x) * length(z) {
+        return invalid("x and z are not square");
+    }
+    Ok(Frame3::from_axis(origin, z, x)?)
 }
 
 impl Assembly {
@@ -393,6 +431,69 @@ mod tests {
         ))
         .contains("not square"));
         assert!(invalid(frame_with(|v| v["parts"][1] = v["parts"][0].clone())).contains("`plate`"));
+    }
+
+    fn on_planes(instances: serde_json::Value) -> Result<Assembly, SheetError> {
+        frame_with(|v| {
+            v["planes"] = serde_json::json!([
+                { "name": "A", "offset": { "from": "YZ", "by": 0 } },
+                { "name": "B", "offset": { "from": "A", "by": 4000 } },
+                { "name": "1", "offset": { "from": "XZ", "by": 0 } },
+                { "name": "deck", "offset": { "from": "XY", "by": 3000 } }
+            ]);
+            v["instances"] = instances;
+        })
+    }
+
+    #[test]
+    fn instances_go_on_planes_at_named_points_and_toward_others() {
+        let assembly = on_planes(serde_json::json!([
+            { "part": "plate", "on": "deck", "at": "B/1/deck", "toward": "A/1/deck" },
+            { "part": "post", "on": "A", "at": [0, 50, 3] }
+        ]))
+        .unwrap();
+        let plate = &assembly.instances[0].frame;
+        assert_eq!(plate.origin, [4000.0, 0.0, 3000.0]);
+        assert_eq!((plate.x, plate.z), ([-1.0, 0.0, 0.0], [0.0, 0.0, 1.0]));
+        // On A (normal +X, x +Y): the post's base faces along X.
+        let post = &assembly.instances[1].frame;
+        assert_eq!(post.origin, [0.0, 50.0, 3.0]);
+        assert_eq!((post.x, post.z), ([0.0, 1.0, 0.0], [1.0, 0.0, 0.0]));
+    }
+
+    #[test]
+    fn a_grid_names_lines_and_levels_that_planes_build_on() {
+        let assembly = frame_with(|v| {
+            v["grid"] = serde_json::json!({
+                "x": { "A": 0, "B": 4000 }, "y": { "1": 0, "2": 3000 }, "z": { "deck": 1000 }
+            });
+            v["planes"] =
+                serde_json::json!([{ "name": "top", "offset": { "from": "deck", "by": 500 } }]);
+            v["instances"] = serde_json::json!([{ "part": "plate", "on": "top", "at": "B/2/top" }]);
+        })
+        .unwrap();
+        assert_eq!(assembly.instances[0].frame.origin, [4000.0, 3000.0, 1500.0]);
+        let clash = frame_with(|v| {
+            v["grid"] = serde_json::json!({ "x": { "A": 0 }, "y": { "A": 10 } });
+        });
+        assert!(invalid(clash).contains("`A`"));
+    }
+
+    #[test]
+    fn refuses_conflicting_placements() {
+        let err = |i: serde_json::Value| invalid(on_planes(serde_json::json!([i])));
+        assert!(
+            err(serde_json::json!({ "part": "plate", "on": "A", "z": [0, 0, 1] }))
+                .contains("`on` sets z")
+        );
+        assert!(
+            err(serde_json::json!({ "part": "plate", "x": [1, 0, 0], "toward": "B/1/deck" }))
+                .contains("one of `x`")
+        );
+        assert!(err(serde_json::json!({ "part": "plate", "on": "deck", "at": "A/1/deck", "toward": [0, 0, 5000] }))
+            .contains("along z"));
+        assert!(err(serde_json::json!({ "part": "plate", "on": "roof" })).contains("`roof`"));
+        assert!(err(serde_json::json!({ "part": "plate", "at": "A/B/deck" })).contains("meet"));
     }
 
     #[test]

@@ -137,9 +137,12 @@ For an AI agent: build `gusset-mcp` and add it as an MCP server
   `clash::clashes` gives the overlapping areas on the flat pattern, `clash::preview` the
   folded sheet anyway with the clash marked.
 - **Assemblies** (`gusset-asm`, `schema/assembly.schema.json`): parts inline or from their own
-  files, placed by an origin and two axes. One STEP with a product structure (each part once,
-  every instance placed, so CAD opens it as an assembly), a parts list, and the mass of the
-  whole.
+  files, placed by an origin and two axes, or by name: a grid of lines and levels
+  (`A`, `B`, `1`, `2`, `deck`) and planes offset from them, through three points or turned
+  about a line, with points where three planes meet (`A/1/deck`). An instance goes `on` a
+  plane, `at` a point, its x `toward` another. One STEP with a product structure (each part
+  once, every instance placed, so CAD opens it as an assembly), a parts list, and the mass of
+  the whole.
 
 ## A part
 

@@ -4,6 +4,16 @@
   "description": "An assembly as written in `assembly.json`.",
   "type": "object",
   "properties": {
+    "grid": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Grid"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "id": {
       "type": "string"
     },
@@ -18,6 +28,13 @@
       "type": "array",
       "items": {
         "$ref": "#/$defs/PartEntry"
+      }
+    },
+    "planes": {
+      "description": "Named planes to place instances by (`XY`, `XZ` and `YZ` are built in).",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/PlaneSpec"
       }
     }
   },
@@ -1403,6 +1420,40 @@
         "side"
       ]
     },
+    "Grid": {
+      "description": "A structural grid: named lines across X and Y and levels along Z, each at\nits coordinate (mm). Each is a plane offset from `YZ`, `XZ` or `XY`, made\nbefore the listed planes.",
+      "type": "object",
+      "properties": {
+        "x": {
+          "description": "Planes square to X (offsets of `YZ`), e.g. `{ \"A\": 0, \"B\": 4000 }`.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "number",
+            "format": "double"
+          },
+          "default": {}
+        },
+        "y": {
+          "description": "Planes square to Y (offsets of `XZ`).",
+          "type": "object",
+          "additionalProperties": {
+            "type": "number",
+            "format": "double"
+          },
+          "default": {}
+        },
+        "z": {
+          "description": "Levels (offsets of `XY`).",
+          "type": "object",
+          "additionalProperties": {
+            "type": "number",
+            "format": "double"
+          },
+          "default": {}
+        }
+      },
+      "additionalProperties": false
+    },
     "GussetShape": {
       "oneOf": [
         {
@@ -1694,7 +1745,7 @@
       ]
     },
     "InstanceSpec": {
-      "description": "One placed copy of a part: the part's own axes put at `origin`, its x\naxis along `x` and its z axis (the base's normal) along `z`, in mm.",
+      "description": "One placed copy of a part: the part's own axes put at `origin` (or\n`at`), its x axis along `x` and its z axis (the base's normal) along `z`.\n`on` a plane, z is the plane's normal and x the plane's x. Unset: the\nassembly's (or the plane's) origin and axes.",
       "type": "object",
       "properties": {
         "name": {
@@ -1704,30 +1755,44 @@
             "null"
           ]
         },
+        "on": {
+          "description": "A named plane: sets z (so no `z`), and x unless `x` or `toward`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "origin": {
-          "type": "array",
-          "default": [
-            0.0,
-            0.0,
-            0.0
-          ],
-          "items": {
-            "type": "number",
-            "format": "double"
-          },
-          "maxItems": 3,
-          "minItems": 3
+          "description": "Coordinates in mm or a point's name; `at` is the same.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Point"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "part": {
           "description": "The `id` of the part placed.",
           "type": "string"
         },
+        "toward": {
+          "description": "x points at this point, seen along z (instead of `x`).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Point"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "x": {
-          "type": "array",
-          "default": [
-            1.0,
-            0.0,
-            0.0
+          "description": "Square to z.",
+          "type": [
+            "array",
+            "null"
           ],
           "items": {
             "type": "number",
@@ -1737,12 +1802,9 @@
           "minItems": 3
         },
         "z": {
-          "description": "Square to `x`.",
-          "type": "array",
-          "default": [
-            0.0,
-            0.0,
-            1.0
+          "type": [
+            "array",
+            "null"
           ],
           "items": {
             "type": "number",
@@ -1909,6 +1971,24 @@
         "side"
       ]
     },
+    "Offset": {
+      "description": "A parallel plane `by` mm along the normal of `from`, its axes the same.",
+      "type": "object",
+      "properties": {
+        "by": {
+          "type": "number",
+          "format": "double"
+        },
+        "from": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "from",
+        "by"
+      ]
+    },
     "PartEntry": {
       "anyOf": [
         {
@@ -2072,6 +2152,69 @@
         "bend_radius",
         "k_factor",
         "base"
+      ]
+    },
+    "PlaneSpec": {
+      "description": "A named plane, made in one of three ways (exactly one given). Planes may\nonly use planes listed before them.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "Not `XY`, `XZ` or `YZ`, and without `/`.",
+          "type": "string"
+        },
+        "offset": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Offset"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "rotate": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Rotate"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "through": {
+          "description": "Through three points: the origin at the first, x towards the second,\ny on the side of the third.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/Point"
+          },
+          "maxItems": 3,
+          "minItems": 3
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name"
+      ]
+    },
+    "Point": {
+      "description": "A position: coordinates in mm, or a point's name (`\"A/1/floor\"`).",
+      "anyOf": [
+        {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "maxItems": 3,
+          "minItems": 3
+        },
+        {
+          "type": "string"
+        }
       ]
     },
     "Profile": {
@@ -2276,6 +2419,29 @@
           "type": "string",
           "const": "tear"
         }
+      ]
+    },
+    "Rotate": {
+      "description": "Plane `from` turned `angle` degrees about a line lying in it\n(right-handed about the line's direction), axes and origin with it.",
+      "type": "object",
+      "properties": {
+        "about": {
+          "description": "A line `P/Q`.",
+          "type": "string"
+        },
+        "angle": {
+          "type": "number",
+          "format": "double"
+        },
+        "from": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "from",
+        "about",
+        "angle"
       ]
     },
     "Seam": {
