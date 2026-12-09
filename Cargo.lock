@@ -368,6 +368,7 @@ dependencies = [
 name = "gusset-wasm"
 version = "0.1.4"
 dependencies = [
+ "gusset-asm",
  "gusset-export",
  "gusset-sheet",
  "opengeometry",

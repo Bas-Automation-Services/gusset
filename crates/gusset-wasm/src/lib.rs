@@ -1,6 +1,8 @@
 //! Gusset for the browser. Every function takes a part description as JSON
-//! (schema: `schema()`) and fails with the kernel's message.
+//! (schema: `schema()`), or an assembly for the `assembly*` ones (parts
+//! inline: there are no files to read), and fails with the kernel's message.
 
+use gusset_asm::{Assembly, AssemblySpec};
 use gusset_export::{dxf::flat_dxf, step::part_step, svg::flat_svg_marked};
 use gusset_sheet::flat::flat_pattern;
 use gusset_sheet::fold::{exact_mass, fold};
@@ -234,6 +236,65 @@ pub fn mesh(json: &str, deflection: f64) -> Result<Mesh, JsError> {
     })
 }
 
+fn assembly(json: &str) -> Result<Assembly, JsError> {
+    let spec: AssemblySpec =
+        serde_json::from_str(json).map_err(|e| JsError::new(&format!("assembly: {e}")))?;
+    kernel(spec.resolve(std::path::Path::new("")))
+}
+
+/// An assembly as JSON: `parts` (ids), `instances` (name, part index, origin
+/// and axes), `bom` (item, part, quantity) and `mass` (of the whole).
+#[wasm_bindgen(js_name = assemblyLayout)]
+pub fn assembly_layout(json: &str) -> Result<String, JsError> {
+    let a = assembly(json)?;
+    let m = kernel(a.mass())?;
+    let instances: Vec<_> = a
+        .instances
+        .iter()
+        .map(|i| {
+            let f = &i.frame;
+            serde_json::json!({ "name": i.name, "part": i.part,
+                "origin": f.origin, "x": f.x, "y": f.y, "z": f.z })
+        })
+        .collect();
+    Ok(serde_json::json!({
+        "parts": a.parts.iter().map(|p| &p.id).collect::<Vec<_>>(),
+        "instances": instances,
+        "bom": a.bom(),
+        "mass": { "volume": m.volume, "area": m.area, "center_of_mass": m.center_of_mass },
+    })
+    .to_string())
+}
+
+/// Part `part` of an assembly as triangles, in the part's own frame.
+#[wasm_bindgen(js_name = assemblyPartMesh)]
+pub fn assembly_part_mesh(json: &str, part: usize, deflection: f64) -> Result<Mesh, JsError> {
+    let a = assembly(json)?;
+    let spec = a
+        .parts
+        .get(part)
+        .ok_or_else(|| JsError::new("no such part"))?;
+    let brep = kernel(fold(spec))?;
+    let t = kernel(tessellate(&brep, deflection, 2_000_000))?;
+    Ok(Mesh {
+        positions: t.positions.iter().map(|&x| x as f32).collect(),
+        normals: t.normals,
+        indices: t.indices,
+    })
+}
+
+/// The assembly as STEP: each part once, every instance placed.
+#[wasm_bindgen(js_name = assemblyStep)]
+pub fn assembly_step(json: &str) -> Result<String, JsError> {
+    kernel(assembly(json)?.step())
+}
+
+/// The assembly description's JSON Schema.
+#[wasm_bindgen(js_name = assemblySchema)]
+pub fn assembly_schema() -> String {
+    include_str!("../../../schema/assembly.schema.json").into()
+}
+
 /// The part description's JSON Schema.
 #[wasm_bindgen]
 pub fn schema() -> String {
@@ -264,6 +325,33 @@ mod tests {
         assert!(schema().contains("PartSpec"));
         assert_eq!(check(PLATE, "").unwrap(), "[]");
         assert_eq!(clashes(PLATE).unwrap(), "[]");
+    }
+
+    #[test]
+    fn an_assembly_lays_out_its_instances_once_per_part() {
+        let json = format!(
+            r#"{{ "id": "a", "parts": [{PLATE}],
+                 "grid": {{ "x": {{ "A": 0, "B": 300 }}, "y": {{ "1": 0 }}, "z": {{ "top": 50 }} }},
+                 "instances": [{{ "part": "t", "on": "top", "at": "A/1/top" }},
+                               {{ "part": "t", "on": "top", "at": "B/1/top" }}] }}"#
+        );
+        let layout: serde_json::Value =
+            serde_json::from_str(&assembly_layout(&json).unwrap()).unwrap();
+        assert_eq!(
+            layout["instances"][1]["origin"],
+            serde_json::json!([300.0, 0.0, 50.0])
+        );
+        assert_eq!(layout["bom"][0]["quantity"], 2);
+        assert!((layout["mass"]["volume"].as_f64().unwrap() - 2.0 * 17742.4778).abs() < 1e-2);
+        assert!(assembly_part_mesh(&json, 0, 0.05).unwrap().indices.len() > 0);
+        assert_eq!(
+            assembly_step(&json)
+                .unwrap()
+                .matches("NEXT_ASSEMBLY_USAGE_OCCURRENCE")
+                .count(),
+            2
+        );
+        assert!(assembly_schema().contains("AssemblySpec"));
     }
 
     #[test]
