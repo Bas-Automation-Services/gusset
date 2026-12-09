@@ -8,6 +8,7 @@ use gusset_export::{
 };
 use gusset_sheet::flat::{flat_pattern, FlatPattern};
 use gusset_sheet::fold::exact_mass;
+use gusset_sheet::params::{message, part_from_str, part_from_value};
 use gusset_sheet::spec::PartSpec;
 use gusset_sheet::{check, clash};
 use serde_json::{json, Value};
@@ -25,10 +26,10 @@ pub struct Outputs {
 /// A part as a JSON object, or as JSON text.
 pub fn parse(part: &Value) -> Result<PartSpec, String> {
     match part {
-        Value::String(text) => serde_json::from_str(text),
-        v => serde_json::from_value(v.clone()),
+        Value::String(text) => part_from_str(text),
+        v => part_from_value(v.clone(), &Default::default()),
     }
-    .map_err(|e| format!("spec: {e}"))
+    .map_err(message)
 }
 
 /// Runs the kernel, turning a panic into an error instead of a request that

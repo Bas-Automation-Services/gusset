@@ -11,6 +11,7 @@ use std::ffi::{c_char, CStr, CString};
 use gusset_export::{dxf::flat_dxf, step::part_step, svg::flat_svg};
 use gusset_sheet::flat::flat_pattern;
 use gusset_sheet::fold::exact_mass;
+use gusset_sheet::params::message;
 use gusset_sheet::spec::PartSpec;
 use serde_json::{json, Value};
 
@@ -22,7 +23,7 @@ fn call(spec: *const c_char, f: impl FnOnce(&PartSpec) -> Result<Value, String>)
         let text = unsafe { CStr::from_ptr(spec) }
             .to_str()
             .map_err(|e| format!("not UTF-8: {e}"))?;
-        let part: PartSpec = serde_json::from_str(text).map_err(|e| format!("spec: {e}"))?;
+        let part = gusset_sheet::params::part_from_str(text).map_err(message)?;
         f(&part)
     })();
     let out = match result {

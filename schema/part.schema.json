@@ -15,8 +15,12 @@
     },
     "bend_radius": {
       "description": "Inner bend radius, used by every bend.",
-      "type": "number",
-      "format": "double"
+      "type": [
+        "number",
+        "string"
+      ],
+      "format": "double",
+      "pattern": "^="
     },
     "bend_table": {
       "description": "Bend compensation from a table instead, for every bend without a\n`k_factor` of its own.",
@@ -111,8 +115,19 @@
     },
     "k_factor": {
       "description": "Linear unfold: neutral layer at `k_factor * thickness` from the inside.",
-      "type": "number",
-      "format": "double"
+      "type": [
+        "number",
+        "string"
+      ],
+      "format": "double",
+      "pattern": "^="
+    },
+    "params": {
+      "description": "Named numbers. Any number in the part may be written `\"=expr\"` over\nthem (`+ - * /`, brackets); an assembly instance may set them.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "number"
+      }
     },
     "relief": {
       "description": "Bend reliefs for flanges narrower than their edge. Default: width T,\ndepth T/2, minimum remnant 2T.",
@@ -133,8 +148,12 @@
       }
     },
     "thickness": {
-      "type": "number",
-      "format": "double"
+      "type": [
+        "number",
+        "string"
+      ],
+      "format": "double",
+      "pattern": "^="
     }
   },
   "additionalProperties": false,
@@ -153,8 +172,12 @@
           "description": "Per outline edge: 0 for a line, otherwise tan(sweep / 4) of an arc (as\na DXF bulge; positive turns counter-clockwise). No feature sits on an\narc edge. A flange running into a tangent arc (a rounded corner) gets\na relief whose notch runs on to the arc; one meeting an arc at an\nangle ends its bend where the bend's start line meets the arc. All\nlines when empty.",
           "type": "array",
           "items": {
-            "type": "number",
-            "format": "double"
+            "type": [
+              "number",
+              "string"
+            ],
+            "format": "double",
+            "pattern": "^="
           }
         },
         "cone": {
@@ -221,8 +244,12 @@
           "items": {
             "type": "array",
             "items": {
-              "type": "number",
-              "format": "double"
+              "type": [
+                "number",
+                "string"
+              ],
+              "format": "double",
+              "pattern": "^="
             },
             "maxItems": 2,
             "minItems": 2
@@ -264,9 +291,11 @@
           "description": "Inner bend radius for this feature's bends, in place of the part's.",
           "type": [
             "number",
-            "null"
+            "null",
+            "string"
           ],
-          "format": "double"
+          "format": "double",
+          "pattern": "^="
         },
         "double": {
           "description": "Between parallel faces. Default: `deg45` for faces side by side,\n`deg90` for faces that face each other.",
@@ -300,9 +329,11 @@
           "description": "K-factor for this feature's bends, in place of the part's.",
           "type": [
             "number",
-            "null"
+            "null",
+            "string"
           ],
-          "format": "double"
+          "format": "double",
+          "pattern": "^="
         },
         "to": {
           "$ref": "#/$defs/FaceEdge"
@@ -323,23 +354,31 @@
           "description": "Its middle, along the flange's edge from the edge's start. Default:\nthe middle of the bend.",
           "type": [
             "number",
-            "null"
+            "null",
+            "string"
           ],
-          "format": "double"
+          "format": "double",
+          "pattern": "^="
         },
         "depth": {
           "description": "How far the rib's inner face lies inside the inner bend face, along\nthe bend's bisector. Give this or `legs`.",
           "type": [
             "number",
-            "null"
+            "null",
+            "string"
           ],
-          "format": "double"
+          "format": "double",
+          "pattern": "^="
         },
         "draft": {
           "description": "The side walls' slope from square to the bend axis, degrees.",
-          "type": "number",
+          "type": [
+            "number",
+            "string"
+          ],
           "format": "double",
-          "default": 0.0
+          "default": 0.0,
+          "pattern": "^="
         },
         "id": {
           "type": "string"
@@ -351,8 +390,12 @@
             "null"
           ],
           "items": {
-            "type": "number",
-            "format": "double"
+            "type": [
+              "number",
+              "string"
+            ],
+            "format": "double",
+            "pattern": "^="
           },
           "maxItems": 2,
           "minItems": 2
@@ -369,14 +412,20 @@
           "description": "The rib's wall. Default: the sheet's thickness.",
           "type": [
             "number",
-            "null"
+            "null",
+            "string"
           ],
-          "format": "double"
+          "format": "double",
+          "pattern": "^="
         },
         "width": {
           "description": "Across the rib, at its inner face.",
-          "type": "number",
-          "format": "double"
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double",
+          "pattern": "^="
         }
       },
       "additionalProperties": false,
@@ -444,16 +493,24 @@
           "description": "Opening angles (180 minus the bend angle), ascending, degrees.",
           "type": "array",
           "items": {
-            "type": "number",
-            "format": "double"
+            "type": [
+              "number",
+              "string"
+            ],
+            "format": "double",
+            "pattern": "^="
           }
         },
         "radii": {
           "description": "Inner bend radii, ascending.",
           "type": "array",
           "items": {
-            "type": "number",
-            "format": "double"
+            "type": [
+              "number",
+              "string"
+            ],
+            "format": "double",
+            "pattern": "^="
           }
         },
         "values": {
@@ -462,8 +519,12 @@
           "items": {
             "type": "array",
             "items": {
-              "type": "number",
-              "format": "double"
+              "type": [
+                "number",
+                "string"
+              ],
+              "format": "double",
+              "pattern": "^="
             }
           }
         }
@@ -491,8 +552,12 @@
           ]
         },
         "height": {
-          "type": "number",
-          "format": "double"
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double",
+          "pattern": "^="
         },
         "material": {
           "description": "The side of the arcs' face the material lies on: away from the axis\nor towards it.",
@@ -502,16 +567,24 @@
           "description": "The arcs' radii: on z = 0, then on z = height. Equal for a cylinder.",
           "type": "array",
           "items": {
-            "type": "number",
-            "format": "double"
+            "type": [
+              "number",
+              "string"
+            ],
+            "format": "double",
+            "pattern": "^="
           },
           "maxItems": 2,
           "minItems": 2
         },
         "sweep": {
           "description": "Degrees, below 360.",
-          "type": "number",
-          "format": "double"
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double",
+          "pattern": "^="
         }
       },
       "additionalProperties": false,
@@ -530,25 +603,35 @@
           "description": "Further base edges the same contour runs along, each next to the one\nbefore, mitered at the corners between them. Full width only.",
           "type": "array",
           "items": {
-            "type": "integer",
+            "type": [
+              "integer",
+              "string"
+            ],
             "format": "uint",
-            "minimum": 0
+            "minimum": 0,
+            "pattern": "^="
           }
         },
         "bend_radius": {
           "description": "Inner bend radius for this feature's bends, in place of the part's.",
           "type": [
             "number",
-            "null"
+            "null",
+            "string"
           ],
-          "format": "double"
+          "format": "double",
+          "pattern": "^="
         },
         "bulges": {
           "description": "Per segment: 0 for a line, otherwise tan(sweep / 4) of an arc (as a\nDXF bulge; positive turns counter-clockwise, seen with s right and z\nup). An arc must be tangent to its neighbours; it is a bend whose face\non the profile is the arc. All lines when empty.",
           "type": "array",
           "items": {
-            "type": "number",
-            "format": "double"
+            "type": [
+              "number",
+              "string"
+            ],
+            "format": "double",
+            "pattern": "^="
           }
         },
         "face": {
@@ -562,9 +645,11 @@
           "description": "K-factor for this feature's bends, in place of the part's.",
           "type": [
             "number",
-            "null"
+            "null",
+            "string"
           ],
-          "format": "double"
+          "format": "double",
+          "pattern": "^="
         },
         "on": {
           "description": "A base edge, or a flange's tip. On a tip the section frame is the\nparent's: s continues along the parent, z runs from the parent's outer\nface (outside its last bend: \"bottom\") toward its inner face (\"top\").",
@@ -576,8 +661,12 @@
           "items": {
             "type": "array",
             "items": {
-              "type": "number",
-              "format": "double"
+              "type": [
+                "number",
+                "string"
+              ],
+              "format": "double",
+              "pattern": "^="
             },
             "maxItems": 2,
             "minItems": 2
@@ -624,8 +713,12 @@
               "type": "object",
               "properties": {
                 "radius": {
-                  "type": "number",
-                  "format": "double"
+                  "type": [
+                    "number",
+                    "string"
+                  ],
+                  "format": "double",
+                  "pattern": "^="
                 }
               },
               "required": [
@@ -646,8 +739,12 @@
               "type": "object",
               "properties": {
                 "distance": {
-                  "type": "number",
-                  "format": "double"
+                  "type": [
+                    "number",
+                    "string"
+                  ],
+                  "format": "double",
+                  "pattern": "^="
                 }
               },
               "required": [
@@ -670,9 +767,11 @@
           "description": "An obround's length, end to end, more than its width. Default twice\nits width.",
           "type": [
             "number",
-            "null"
+            "null",
+            "string"
           ],
-          "format": "double"
+          "format": "double",
+          "pattern": "^="
         },
         "shape": {
           "$ref": "#/$defs/CornerShape"
@@ -681,9 +780,11 @@
           "description": "Diameter (round), side (square) or width (obround). Default 4T. A\nround or square one larger than the\ndiagonal of where the bends overlap is centred where the bend centre\nlines cross. Smaller, on the bisector through q (where the bend start\nlines cross): its inscribed circle through q, until its corner reaches\nthe circle through q and both flanges' first corners, then at that\ncircle's centre; until then it is cut from the flat\npattern only (folded, the corner is trimmed to bend).",
           "type": [
             "number",
-            "null"
+            "null",
+            "string"
           ],
-          "format": "double"
+          "format": "double",
+          "pattern": "^="
         }
       },
       "additionalProperties": false,
@@ -707,9 +808,11 @@
           "description": "Default: the relief's miter gap.",
           "type": [
             "number",
-            "null"
+            "null",
+            "string"
           ],
-          "format": "double"
+          "format": "double",
+          "pattern": "^="
         },
         "seam": {
           "$ref": "#/$defs/Seam"
@@ -781,8 +884,12 @@
           "description": "Per segment: 0 for a line, otherwise tan(sweep / 4) of an arc (as a\nDXF bulge; positive turns counter-clockwise). All lines when empty.",
           "type": "array",
           "items": {
-            "type": "number",
-            "format": "double"
+            "type": [
+              "number",
+              "string"
+            ],
+            "format": "double",
+            "pattern": "^="
           }
         },
         "outline": {
@@ -790,8 +897,12 @@
           "items": {
             "type": "array",
             "items": {
-              "type": "number",
-              "format": "double"
+              "type": [
+                "number",
+                "string"
+              ],
+              "format": "double",
+              "pattern": "^="
             },
             "maxItems": 2,
             "minItems": 2
@@ -808,14 +919,22 @@
       "type": "object",
       "properties": {
         "cutout": {
-          "type": "integer",
+          "type": [
+            "integer",
+            "string"
+          ],
           "format": "uint",
-          "minimum": 0
+          "minimum": 0,
+          "pattern": "^="
         },
         "edge": {
-          "type": "integer",
+          "type": [
+            "integer",
+            "string"
+          ],
           "format": "uint",
-          "minimum": 0
+          "minimum": 0,
+          "pattern": "^="
         }
       },
       "additionalProperties": false,
@@ -857,9 +976,13 @@
           "type": "object",
           "properties": {
             "base": {
-              "type": "integer",
+              "type": [
+                "integer",
+                "string"
+              ],
               "format": "uint",
-              "minimum": 0
+              "minimum": 0,
+              "pattern": "^="
             }
           },
           "additionalProperties": false,
@@ -914,29 +1037,45 @@
       "properties": {
         "angle": {
           "description": "A rectangle's or a bead's turn, counter-clockwise from the frame's x,\ndegrees.",
-          "type": "number",
+          "type": [
+            "number",
+            "string"
+          ],
           "format": "double",
-          "default": 0.0
+          "default": 0.0,
+          "pattern": "^="
         },
         "at": {
           "description": "The centre.",
           "type": "array",
           "items": {
-            "type": "number",
-            "format": "double"
+            "type": [
+              "number",
+              "string"
+            ],
+            "format": "double",
+            "pattern": "^="
           },
           "maxItems": 2,
           "minItems": 2
         },
         "draft": {
           "description": "The wall's slope from square to the plate, degrees: 0 for a straight\nwall, below 90.",
-          "type": "number",
+          "type": [
+            "number",
+            "string"
+          ],
           "format": "double",
-          "default": 0.0
+          "default": 0.0,
+          "pattern": "^="
         },
         "height": {
-          "type": "number",
-          "format": "double"
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double",
+          "pattern": "^="
         },
         "id": {
           "type": "string"
@@ -952,9 +1091,11 @@
           "description": "Inside radius of both corners. Default: the part's bend radius.",
           "type": [
             "number",
-            "null"
+            "null",
+            "string"
           ],
-          "format": "double"
+          "format": "double",
+          "pattern": "^="
         },
         "shape": {
           "$ref": "#/$defs/EmbossShape"
@@ -983,8 +1124,12 @@
               "type": "object",
               "properties": {
                 "diameter": {
-                  "type": "number",
-                  "format": "double"
+                  "type": [
+                    "number",
+                    "string"
+                  ],
+                  "format": "double",
+                  "pattern": "^="
                 }
               },
               "required": [
@@ -1005,16 +1150,28 @@
               "type": "object",
               "properties": {
                 "corner_radius": {
-                  "type": "number",
-                  "format": "double"
+                  "type": [
+                    "number",
+                    "string"
+                  ],
+                  "format": "double",
+                  "pattern": "^="
                 },
                 "length": {
-                  "type": "number",
-                  "format": "double"
+                  "type": [
+                    "number",
+                    "string"
+                  ],
+                  "format": "double",
+                  "pattern": "^="
                 },
                 "width": {
-                  "type": "number",
-                  "format": "double"
+                  "type": [
+                    "number",
+                    "string"
+                  ],
+                  "format": "double",
+                  "pattern": "^="
                 }
               },
               "required": [
@@ -1037,8 +1194,12 @@
               "type": "object",
               "properties": {
                 "radius": {
-                  "type": "number",
-                  "format": "double"
+                  "type": [
+                    "number",
+                    "string"
+                  ],
+                  "format": "double",
+                  "pattern": "^="
                 }
               },
               "required": [
@@ -1059,12 +1220,20 @@
               "type": "object",
               "properties": {
                 "length": {
-                  "type": "number",
-                  "format": "double"
+                  "type": [
+                    "number",
+                    "string"
+                  ],
+                  "format": "double",
+                  "pattern": "^="
                 },
                 "radius": {
-                  "type": "number",
-                  "format": "double"
+                  "type": [
+                    "number",
+                    "string"
+                  ],
+                  "format": "double",
+                  "pattern": "^="
                 }
               },
               "required": [
@@ -1088,8 +1257,12 @@
           "description": "Per outline edge: 0 for a line, otherwise an arc's bulge, as on the\nbase. Bends sit on lines only. All lines when empty.",
           "type": "array",
           "items": {
-            "type": "number",
-            "format": "double"
+            "type": [
+              "number",
+              "string"
+            ],
+            "format": "double",
+            "pattern": "^="
           }
         },
         "cutouts": {
@@ -1116,8 +1289,12 @@
           "description": "A point on the plane.",
           "type": "array",
           "items": {
-            "type": "number",
-            "format": "double"
+            "type": [
+              "number",
+              "string"
+            ],
+            "format": "double",
+            "pattern": "^="
           },
           "maxItems": 3,
           "minItems": 3
@@ -1128,8 +1305,12 @@
           "items": {
             "type": "array",
             "items": {
-              "type": "number",
-              "format": "double"
+              "type": [
+                "number",
+                "string"
+              ],
+              "format": "double",
+              "pattern": "^="
             },
             "maxItems": 2,
             "minItems": 2
@@ -1139,8 +1320,12 @@
           "description": "The plane's x and y directions: unit length, square to each other.",
           "type": "array",
           "items": {
-            "type": "number",
-            "format": "double"
+            "type": [
+              "number",
+              "string"
+            ],
+            "format": "double",
+            "pattern": "^="
           },
           "maxItems": 3,
           "minItems": 3
@@ -1148,8 +1333,12 @@
         "y_axis": {
           "type": "array",
           "items": {
-            "type": "number",
-            "format": "double"
+            "type": [
+              "number",
+              "string"
+            ],
+            "format": "double",
+            "pattern": "^="
           },
           "maxItems": 3,
           "minItems": 3
@@ -1196,9 +1385,13 @@
       "type": "object",
       "properties": {
         "edge": {
-          "type": "integer",
+          "type": [
+            "integer",
+            "string"
+          ],
           "format": "uint",
-          "minimum": 0
+          "minimum": 0,
+          "pattern": "^="
         },
         "face": {
           "type": "string"
@@ -1218,8 +1411,12 @@
           "type": "object",
           "properties": {
             "chord_tolerance": {
-              "type": "number",
-              "format": "double"
+              "type": [
+                "number",
+                "string"
+              ],
+              "format": "double",
+              "pattern": "^="
             }
           },
           "additionalProperties": false,
@@ -1232,8 +1429,12 @@
           "type": "object",
           "properties": {
             "facet_angle": {
-              "type": "number",
-              "format": "double"
+              "type": [
+                "number",
+                "string"
+              ],
+              "format": "double",
+              "pattern": "^="
             }
           },
           "additionalProperties": false,
@@ -1246,8 +1447,12 @@
           "type": "object",
           "properties": {
             "facet_distance": {
-              "type": "number",
-              "format": "double"
+              "type": [
+                "number",
+                "string"
+              ],
+              "format": "double",
+              "pattern": "^="
             }
           },
           "additionalProperties": false,
@@ -1260,9 +1465,13 @@
           "type": "object",
           "properties": {
             "bends": {
-              "type": "integer",
+              "type": [
+                "integer",
+                "string"
+              ],
               "format": "uint",
-              "minimum": 0
+              "minimum": 0,
+              "pattern": "^="
             }
           },
           "additionalProperties": false,
@@ -1275,8 +1484,12 @@
           "type": "object",
           "properties": {
             "pitch": {
-              "type": "number",
-              "format": "double"
+              "type": [
+                "number",
+                "string"
+              ],
+              "format": "double",
+              "pattern": "^="
             }
           },
           "additionalProperties": false,
@@ -1300,16 +1513,22 @@
       "properties": {
         "angle": {
           "description": "Bend angle: how far the flange turns away from the base plane.\n0 continues the base, 90 is perpendicular, 135 leans back over the base.",
-          "type": "number",
-          "format": "double"
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double",
+          "pattern": "^="
         },
         "bend_radius": {
           "description": "Inner bend radius for this feature's bends, in place of the part's.",
           "type": [
             "number",
-            "null"
+            "null",
+            "string"
           ],
-          "format": "double"
+          "format": "double",
+          "pattern": "^="
         },
         "datum": {
           "$ref": "#/$defs/HeightDatum"
@@ -1321,14 +1540,20 @@
           "description": "K-factor for this feature's bends, in place of the part's.",
           "type": [
             "number",
-            "null"
+            "null",
+            "string"
           ],
-          "format": "double"
+          "format": "double",
+          "pattern": "^="
         },
         "length": {
           "description": "Flange height, measured as `datum` says.",
-          "type": "number",
-          "format": "double"
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double",
+          "pattern": "^="
         },
         "on": {
           "$ref": "#/$defs/EdgeRef"
@@ -1390,29 +1615,45 @@
       "properties": {
         "angle": {
           "description": "A rectangle's turn, counter-clockwise from the frame's x, degrees.",
-          "type": "number",
+          "type": [
+            "number",
+            "string"
+          ],
           "format": "double",
-          "default": 0.0
+          "default": 0.0,
+          "pattern": "^="
         },
         "at": {
           "description": "The centre.",
           "type": "array",
           "items": {
-            "type": "number",
-            "format": "double"
+            "type": [
+              "number",
+              "string"
+            ],
+            "format": "double",
+            "pattern": "^="
           },
           "maxItems": 2,
           "minItems": 2
         },
         "draft": {
           "description": "The wall's slope from square to the plate, inwards, degrees: 0 for a\nstraight collar, below 90.",
-          "type": "number",
+          "type": [
+            "number",
+            "string"
+          ],
           "format": "double",
-          "default": 0.0
+          "default": 0.0,
+          "pattern": "^="
         },
         "height": {
-          "type": "number",
-          "format": "double"
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double",
+          "pattern": "^="
         },
         "id": {
           "type": "string"
@@ -1428,9 +1669,11 @@
           "description": "Inside radius of the corner. Default: the part's bend radius.",
           "type": [
             "number",
-            "null"
+            "null",
+            "string"
           ],
-          "format": "double"
+          "format": "double",
+          "pattern": "^="
         },
         "shape": {
           "$ref": "#/$defs/HoleShape"
@@ -1454,16 +1697,22 @@
       "type": "object",
       "properties": {
         "angle": {
-          "type": "number",
-          "format": "double"
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double",
+          "pattern": "^="
         },
         "bend_radius": {
           "description": "Inner bend radius for this feature's bends, in place of the part's.",
           "type": [
             "number",
-            "null"
+            "null",
+            "string"
           ],
-          "format": "double"
+          "format": "double",
+          "pattern": "^="
         },
         "bounded": {
           "description": "Bend only the sheet the line crosses between its two points (up to\n180 degrees); sheet beside them stays, or turns with what it sits on.\nOtherwise the line runs on across the part.",
@@ -1476,17 +1725,23 @@
           "description": "K-factor for this feature's bends, in place of the part's.",
           "type": [
             "number",
-            "null"
+            "null",
+            "string"
           ],
-          "format": "double"
+          "format": "double",
+          "pattern": "^="
         },
         "line": {
           "type": "array",
           "items": {
             "type": "array",
             "items": {
-              "type": "number",
-              "format": "double"
+              "type": [
+                "number",
+                "string"
+              ],
+              "format": "double",
+              "pattern": "^="
             },
             "maxItems": 2,
             "minItems": 2
@@ -1583,9 +1838,11 @@
           "description": "K-factor for its bends, in place of the part's.",
           "type": [
             "number",
-            "null"
+            "null",
+            "string"
           ],
-          "format": "double"
+          "format": "double",
+          "pattern": "^="
         },
         "kind": {
           "$ref": "#/$defs/HemKind"
@@ -1627,12 +1884,20 @@
               "type": "object",
               "properties": {
                 "gap": {
-                  "type": "number",
-                  "format": "double"
+                  "type": [
+                    "number",
+                    "string"
+                  ],
+                  "format": "double",
+                  "pattern": "^="
                 },
                 "length": {
-                  "type": "number",
-                  "format": "double"
+                  "type": [
+                    "number",
+                    "string"
+                  ],
+                  "format": "double",
+                  "pattern": "^="
                 }
               },
               "required": [
@@ -1654,12 +1919,20 @@
               "type": "object",
               "properties": {
                 "gap": {
-                  "type": "number",
-                  "format": "double"
+                  "type": [
+                    "number",
+                    "string"
+                  ],
+                  "format": "double",
+                  "pattern": "^="
                 },
                 "length": {
-                  "type": "number",
-                  "format": "double"
+                  "type": [
+                    "number",
+                    "string"
+                  ],
+                  "format": "double",
+                  "pattern": "^="
                 }
               },
               "required": [
@@ -1681,12 +1954,20 @@
               "type": "object",
               "properties": {
                 "angle": {
-                  "type": "number",
-                  "format": "double"
+                  "type": [
+                    "number",
+                    "string"
+                  ],
+                  "format": "double",
+                  "pattern": "^="
                 },
                 "radius": {
-                  "type": "number",
-                  "format": "double"
+                  "type": [
+                    "number",
+                    "string"
+                  ],
+                  "format": "double",
+                  "pattern": "^="
                 }
               },
               "required": [
@@ -1708,12 +1989,20 @@
               "type": "object",
               "properties": {
                 "angle": {
-                  "type": "number",
-                  "format": "double"
+                  "type": [
+                    "number",
+                    "string"
+                  ],
+                  "format": "double",
+                  "pattern": "^="
                 },
                 "radius": {
-                  "type": "number",
-                  "format": "double"
+                  "type": [
+                    "number",
+                    "string"
+                  ],
+                  "format": "double",
+                  "pattern": "^="
                 }
               },
               "required": [
@@ -1736,15 +2025,23 @@
         "center": {
           "type": "array",
           "items": {
-            "type": "number",
-            "format": "double"
+            "type": [
+              "number",
+              "string"
+            ],
+            "format": "double",
+            "pattern": "^="
           },
           "maxItems": 2,
           "minItems": 2
         },
         "diameter": {
-          "type": "number",
-          "format": "double"
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double",
+          "pattern": "^="
         }
       },
       "additionalProperties": false,
@@ -1763,8 +2060,12 @@
               "type": "object",
               "properties": {
                 "diameter": {
-                  "type": "number",
-                  "format": "double"
+                  "type": [
+                    "number",
+                    "string"
+                  ],
+                  "format": "double",
+                  "pattern": "^="
                 }
               },
               "required": [
@@ -1785,16 +2086,28 @@
               "type": "object",
               "properties": {
                 "corner_radius": {
-                  "type": "number",
-                  "format": "double"
+                  "type": [
+                    "number",
+                    "string"
+                  ],
+                  "format": "double",
+                  "pattern": "^="
                 },
                 "length": {
-                  "type": "number",
-                  "format": "double"
+                  "type": [
+                    "number",
+                    "string"
+                  ],
+                  "format": "double",
+                  "pattern": "^="
                 },
                 "width": {
-                  "type": "number",
-                  "format": "double"
+                  "type": [
+                    "number",
+                    "string"
+                  ],
+                  "format": "double",
+                  "pattern": "^="
                 }
               },
               "required": [
@@ -1819,9 +2132,11 @@
           "description": "Default 90.",
           "type": [
             "number",
-            "null"
+            "null",
+            "string"
           ],
-          "format": "double"
+          "format": "double",
+          "pattern": "^="
         },
         "id": {
           "type": "string"
@@ -1831,8 +2146,12 @@
           "items": {
             "type": "array",
             "items": {
-              "type": "number",
-              "format": "double"
+              "type": [
+                "number",
+                "string"
+              ],
+              "format": "double",
+              "pattern": "^="
             },
             "maxItems": 2,
             "minItems": 2
@@ -1841,8 +2160,12 @@
           "minItems": 2
         },
         "offset": {
-          "type": "number",
-          "format": "double"
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double",
+          "pattern": "^="
         },
         "side": {
           "$ref": "#/$defs/Side"
@@ -1865,16 +2188,24 @@
           "items": {
             "type": "array",
             "items": {
-              "type": "number",
-              "format": "double"
+              "type": [
+                "number",
+                "string"
+              ],
+              "format": "double",
+              "pattern": "^="
             },
             "maxItems": 2,
             "minItems": 2
           }
         },
         "height": {
-          "type": "number",
-          "format": "double"
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double",
+          "pattern": "^="
         },
         "material": {
           "description": "The side of the polylines' face the material lies on: outside the\nshape they turn round (to the right of the way they run), or inside.",
@@ -1885,8 +2216,12 @@
           "items": {
             "type": "array",
             "items": {
-              "type": "number",
-              "format": "double"
+              "type": [
+                "number",
+                "string"
+              ],
+              "format": "double",
+              "pattern": "^="
             },
             "maxItems": 2,
             "minItems": 2
@@ -1907,16 +2242,24 @@
       "properties": {
         "angle": {
           "description": "The way it opens, from the hood across the lance: counter-clockwise\nfrom the frame's x, degrees. The lance runs square to it.",
-          "type": "number",
+          "type": [
+            "number",
+            "string"
+          ],
           "format": "double",
-          "default": 0.0
+          "default": 0.0,
+          "pattern": "^="
         },
         "at": {
           "description": "The hood's middle, on the lance.",
           "type": "array",
           "items": {
-            "type": "number",
-            "format": "double"
+            "type": [
+              "number",
+              "string"
+            ],
+            "format": "double",
+            "pattern": "^="
           },
           "maxItems": 2,
           "minItems": 2
@@ -1925,17 +2268,23 @@
           "description": "Inside radius where the sheet leaves the plate, 0 or more. Default:\nthe part's bend radius.",
           "type": [
             "number",
-            "null"
+            "null",
+            "string"
           ],
-          "format": "double"
+          "format": "double",
+          "pattern": "^="
         },
         "id": {
           "type": "string"
         },
         "length": {
           "description": "The hood's straight length, between its ends' axes.",
-          "type": "number",
-          "format": "double"
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double",
+          "pattern": "^="
         },
         "on": {
           "description": "The flange or face whose frame `at`, `angle` and `side` are in, as\nfor an emboss; the flat pattern's when absent.",
@@ -1946,8 +2295,12 @@
         },
         "radius": {
           "description": "The hood's inside radius, more than the thickness.",
-          "type": "number",
-          "format": "double"
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double",
+          "pattern": "^="
         },
         "side": {
           "description": "`up`: the hood rises towards the frame's normal, `down`: away from it.",
@@ -1971,8 +2324,12 @@
           "description": "Per segment: 0 for a line, otherwise tan(sweep / 4) of an arc (as a\nDXF bulge; positive turns counter-clockwise, seen with y right and z\nup). All lines when empty.",
           "type": "array",
           "items": {
-            "type": "number",
-            "format": "double"
+            "type": [
+              "number",
+              "string"
+            ],
+            "format": "double",
+            "pattern": "^="
           }
         },
         "material": {
@@ -1985,8 +2342,12 @@
           "items": {
             "type": "array",
             "items": {
-              "type": "number",
-              "format": "double"
+              "type": [
+                "number",
+                "string"
+              ],
+              "format": "double",
+              "pattern": "^="
             },
             "maxItems": 2,
             "minItems": 2
@@ -2005,8 +2366,12 @@
         },
         "width": {
           "description": "Run along +x from x = 0.",
-          "type": "number",
-          "format": "double"
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double",
+          "pattern": "^="
         }
       },
       "additionalProperties": false,
@@ -2021,9 +2386,13 @@
       "type": "object",
       "properties": {
         "angle": {
-          "type": "number",
+          "type": [
+            "number",
+            "string"
+          ],
           "format": "double",
-          "default": 0.0
+          "default": 0.0,
+          "pattern": "^="
         },
         "at": {
           "description": "The stamps' centres.",
@@ -2031,8 +2400,12 @@
           "items": {
             "type": "array",
             "items": {
-              "type": "number",
-              "format": "double"
+              "type": [
+                "number",
+                "string"
+              ],
+              "format": "double",
+              "pattern": "^="
             },
             "maxItems": 2,
             "minItems": 2
@@ -2092,21 +2465,31 @@
         },
         "depth": {
           "description": "How far the notch reaches past the start of the bend, into the base.",
-          "type": "number",
-          "format": "double"
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double",
+          "pattern": "^="
         },
         "minimum_remnant": {
           "description": "A notch leaving no more than this of the base edge to its corner runs\non to the neighbouring edge instead (next to an arc the remnant stays).",
-          "type": "number",
-          "format": "double"
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double",
+          "pattern": "^="
         },
         "miter_gap": {
           "description": "Where two flanges meet at a corner: the gap between their inner\ncorners. Default T.",
           "type": [
             "number",
-            "null"
+            "null",
+            "string"
           ],
-          "format": "double"
+          "format": "double",
+          "pattern": "^="
         },
         "seam": {
           "description": "How two flanges meeting at a corner close it.\nDefault: mitered.",
@@ -2136,8 +2519,12 @@
         },
         "width": {
           "description": "Notch width along the edge.",
-          "type": "number",
-          "format": "double"
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double",
+          "pattern": "^="
         }
       },
       "additionalProperties": false,
@@ -2208,50 +2595,62 @@
           "description": "The number of hits.",
           "type": [
             "integer",
-            "null"
+            "null",
+            "string"
           ],
           "format": "uint",
-          "minimum": 0
+          "minimum": 0,
+          "pattern": "^="
         },
         "chord_tolerance": {
           "description": "The most a corner between facets lies outside the arc of R (mm).",
           "type": [
             "number",
-            "null"
+            "null",
+            "string"
           ],
-          "format": "double"
+          "format": "double",
+          "pattern": "^="
         },
         "facet_angle": {
           "description": "The most a facet turns from the arc at its ends (degrees): half a\nhit's angle.",
           "type": [
             "number",
-            "null"
+            "null",
+            "string"
           ],
-          "format": "double"
+          "format": "double",
+          "pattern": "^="
         },
         "facet_distance": {
           "description": "The longest a facet is, corner to corner on the arc's face (mm).",
           "type": [
             "number",
-            "null"
+            "null",
+            "string"
           ],
-          "format": "double"
+          "format": "double",
+          "pattern": "^="
         },
         "pitch": {
           "description": "The most flat length from one hit's centre line to the next (mm).",
           "type": [
             "number",
-            "null"
+            "null",
+            "string"
           ],
-          "format": "double"
+          "format": "double",
+          "pattern": "^="
         },
         "radius": {
           "description": "Inner radius of each hit; the part's bend radius when absent (for a\ncontour, its own bend radius if it has one).",
           "type": [
             "number",
-            "null"
+            "null",
+            "string"
           ],
-          "format": "double"
+          "format": "double",
+          "pattern": "^="
         }
       },
       "additionalProperties": false
@@ -2264,23 +2663,31 @@
           "description": "Around each tab in its slot, at its ends (along the tip). Default 0.1.",
           "type": [
             "number",
-            "null"
+            "null",
+            "string"
           ],
-          "format": "double"
+          "format": "double",
+          "pattern": "^="
         },
         "clearance_across": {
           "description": "Around each tab in its slot, across the sheet. Default 0.1.",
           "type": [
             "number",
-            "null"
+            "null",
+            "string"
           ],
-          "format": "double"
+          "format": "double",
+          "pattern": "^="
         },
         "count": {
           "description": "How many tabs, spaced equally from the first's start to the last's\nend between the offsets (one: at the start offset).",
-          "type": "integer",
+          "type": [
+            "integer",
+            "string"
+          ],
           "format": "uint",
-          "minimum": 0
+          "minimum": 0,
+          "pattern": "^="
         },
         "face": {
           "description": "The flange whose face takes the slots.",
@@ -2290,30 +2697,40 @@
           "description": "How far a tab reaches past the tip. Default: through the face (the\ngap plus the thickness).",
           "type": [
             "number",
-            "null"
+            "null",
+            "string"
           ],
-          "format": "double"
+          "format": "double",
+          "pattern": "^="
         },
         "length": {
           "description": "Each tab's length along the tip.",
-          "type": "number",
-          "format": "double"
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double",
+          "pattern": "^="
         },
         "offset_end": {
           "description": "From the last tab to the tip's end. Default 0.",
           "type": [
             "number",
-            "null"
+            "null",
+            "string"
           ],
-          "format": "double"
+          "format": "double",
+          "pattern": "^="
         },
         "offset_start": {
           "description": "From the tip's start (along its base edge's direction) to the first\ntab. Default 0.",
           "type": [
             "number",
-            "null"
+            "null",
+            "string"
           ],
-          "format": "double"
+          "format": "double",
+          "pattern": "^="
         },
         "tip": {
           "description": "The flange whose tip carries the tabs.",
@@ -2365,13 +2782,21 @@
       "properties": {
         "offset_end": {
           "description": "Gap between the flange and `b` (outline[i + 1]).",
-          "type": "number",
-          "format": "double"
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double",
+          "pattern": "^="
         },
         "offset_start": {
           "description": "Gap between `a` (outline[i]) and the flange.",
-          "type": "number",
-          "format": "double"
+          "type": [
+            "number",
+            "string"
+          ],
+          "format": "double",
+          "pattern": "^="
         }
       },
       "additionalProperties": false,

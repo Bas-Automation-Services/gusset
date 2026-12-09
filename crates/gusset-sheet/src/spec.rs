@@ -6,11 +6,16 @@
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PartSpec {
     pub id: String,
+    /// Named numbers. Any number in the part may be written `"=expr"` over
+    /// them (`+ - * /`, brackets); an assembly instance may set them.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub params: BTreeMap<String, f64>,
     pub thickness: f64,
     /// Inner bend radius, used by every bend.
     pub bend_radius: f64,
@@ -1390,7 +1395,7 @@ mod tests {
     /// `UPDATE_SCHEMA=1 cargo test -p gusset-sheet`.
     #[test]
     fn json_schema_is_current() {
-        let schema = serde_json::to_string_pretty(&schemars::schema_for!(PartSpec)).unwrap() + "\n";
+        let schema = serde_json::to_string_pretty(&crate::params::schema()).unwrap() + "\n";
         if std::env::var("UPDATE_SCHEMA").is_ok() {
             std::fs::write(SCHEMA, &schema).unwrap();
         }

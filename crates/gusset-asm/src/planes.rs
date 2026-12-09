@@ -57,6 +57,14 @@ pub struct Grid {
 }
 
 impl Grid {
+    /// Each grid name with its coordinate, for expressions.
+    pub fn values(&self) -> BTreeMap<String, f64> {
+        [&self.x, &self.y, &self.z]
+            .into_iter()
+            .flat_map(|lines| lines.iter().map(|(k, &v)| (k.clone(), v)))
+            .collect()
+    }
+
     /// The grid as offset planes.
     pub fn planes(&self) -> Vec<PlaneSpec> {
         [("YZ", &self.x), ("XZ", &self.y), ("XY", &self.z)]

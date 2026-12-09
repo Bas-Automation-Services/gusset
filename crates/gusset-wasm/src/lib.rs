@@ -6,12 +6,13 @@ use gusset_asm::{Assembly, AssemblySpec};
 use gusset_export::{dxf::flat_dxf, step::part_step, svg::flat_svg_marked};
 use gusset_sheet::flat::flat_pattern;
 use gusset_sheet::fold::{exact_mass, fold};
+use gusset_sheet::params::message;
 use gusset_sheet::spec::PartSpec;
 use opengeometry::tessellation::tessellate;
 use wasm_bindgen::prelude::*;
 
 fn part(json: &str) -> Result<PartSpec, JsError> {
-    serde_json::from_str(json).map_err(|e| JsError::new(&format!("spec: {e}")))
+    gusset_sheet::params::part_from_str(json).map_err(|e| JsError::new(&message(e)))
 }
 
 fn kernel<T, E: std::fmt::Display>(r: Result<T, E>) -> Result<T, JsError> {
@@ -266,6 +267,17 @@ pub fn assembly_layout(json: &str) -> Result<String, JsError> {
     .to_string())
 }
 
+/// Part `part` of an assembly as plain part JSON, its parameters worked out.
+#[wasm_bindgen(js_name = assemblyPart)]
+pub fn assembly_part(json: &str, part: usize) -> Result<String, JsError> {
+    let a = assembly(json)?;
+    let spec = a
+        .parts
+        .get(part)
+        .ok_or_else(|| JsError::new("no such part"))?;
+    Ok(serde_json::to_string(spec).unwrap())
+}
+
 /// Part `part` of an assembly as triangles, in the part's own frame.
 #[wasm_bindgen(js_name = assemblyPartMesh)]
 pub fn assembly_part_mesh(json: &str, part: usize, deflection: f64) -> Result<Mesh, JsError> {
@@ -352,6 +364,7 @@ mod tests {
             2
         );
         assert!(assembly_schema().contains("AssemblySpec"));
+        assert!(assembly_part(&json, 0).unwrap().starts_with(r#"{"id":"t""#));
     }
 
     #[test]

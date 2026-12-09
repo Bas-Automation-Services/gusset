@@ -11,11 +11,12 @@ pub mod flat;
 pub mod fold;
 mod foldline;
 mod hem;
+pub mod params;
 mod profile;
 mod rib;
-mod step;
 pub mod section;
 pub mod spec;
+mod step;
 mod tabs;
 mod window;
 

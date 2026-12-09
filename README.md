@@ -143,6 +143,11 @@ For an AI agent: build `gusset-mcp` and add it as an MCP server
   plane, `at` a point, its x `toward` another. One STEP with a product structure (each part
   once, every instance placed, so CAD opens it as an assembly), a parts list, and the mass of
   the whole.
+- **Parameters:** a part declares named numbers with defaults (`"params": { "w": 800 }`) and
+  any number in it may be an expression over them (`"=w/2"`, `+ - * /` and brackets), so a
+  part stays valid on its own. An assembly instance sets them from the grid
+  (`"params": { "w": "B - A - 7" }`); each set of values becomes its own part (`shelf[w=1000]`)
+  in the parts list and the STEP.
 
 ## A part
 

@@ -3388,6 +3388,7 @@ mod tests {
     fn plate(flanges: Vec<Flange>) -> PartSpec {
         PartSpec {
             id: "t".into(),
+            params: Default::default(),
             thickness: 2.0,
             bend_radius: 2.0,
             k_factor: 0.4,

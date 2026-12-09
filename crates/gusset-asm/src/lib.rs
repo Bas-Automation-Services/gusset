@@ -3,6 +3,7 @@
 //! counted in a parts list.
 
 use gusset_sheet::fold::{exact_mass, fold, Mass};
+use gusset_sheet::params::{eval, part_from_value};
 use gusset_sheet::spec::PartSpec;
 use gusset_sheet::SheetError;
 use opengeometry::brep::Frame3;
@@ -10,6 +11,8 @@ use opengeometry::exchange::{export_step_assembly_in, StepInstance, StepPart};
 use schemars::JsonSchema;
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::Value;
+use std::collections::BTreeMap;
 use std::path::Path;
 
 pub mod planes;
@@ -35,10 +38,13 @@ pub struct AssemblySpec {
 #[serde(untagged)]
 pub enum PartEntry {
     /// A part spec in its own file, relative to the assembly file.
-    File {
-        file: String,
-    },
-    Inline(Box<PartSpec>),
+    File { file: String },
+    /// Kept as JSON until its parameters are known.
+    Inline(#[schemars(schema_with = "part_schema")] Value),
+}
+
+fn part_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    schemars::json_schema!({ "$ref": "part.schema.json" })
 }
 
 // By hand rather than untagged, so a mistake in an inline part reports the
@@ -55,8 +61,8 @@ impl<'de> Deserialize<'de> for PartEntry {
             let File { file } = File::deserialize(value).map_err(D::Error::custom)?;
             return Ok(Self::File { file });
         }
-        let spec = PartSpec::deserialize(value).map_err(D::Error::custom)?;
-        Ok(Self::Inline(Box::new(spec)))
+        part_from_value(value.clone(), &BTreeMap::new()).map_err(D::Error::custom)?;
+        Ok(Self::Inline(value))
     }
 }
 
@@ -86,12 +92,25 @@ pub struct InstanceSpec {
     pub toward: Option<Point>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub z: Option<V3>,
+    /// Values for the part's `params`: numbers, or expressions over the
+    /// grid's names (`"B-A-7"`). Each set of values makes its own part.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub params: BTreeMap<String, Param>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(untagged)]
+pub enum Param {
+    Number(f64),
+    Expression(String),
 }
 
 /// An assembly with its files read and its instances checked.
 #[derive(Clone, Debug)]
 pub struct Assembly {
     pub id: String,
+    /// Each part once per set of parameter values, named `id[w=793]` when
+    /// they differ from its defaults.
     pub parts: Vec<PartSpec>,
     pub planes: Planes,
     pub instances: Vec<Instance>,
@@ -128,41 +147,56 @@ fn read_json<T: for<'de> Deserialize<'de>>(path: &Path) -> Result<T, SheetError>
 impl AssemblySpec {
     /// Reads the part files (relative to `dir`) and checks the instances.
     pub fn resolve(&self, dir: &Path) -> Result<Assembly, SheetError> {
-        let parts = self
+        let templates = self
             .parts
             .iter()
             .map(|entry| match entry {
-                PartEntry::Inline(spec) => Ok((**spec).clone()),
+                PartEntry::Inline(value) => Ok(value.clone()),
                 PartEntry::File { file } => read_json(&dir.join(file)),
             })
+            .collect::<Result<Vec<Value>, _>>()?;
+        let defaults = templates
+            .iter()
+            .map(|t| part_from_value(t.clone(), &BTreeMap::new()))
             .collect::<Result<Vec<PartSpec>, _>>()?;
-        if let Some(id) = repeated(parts.iter().map(|p| p.id.as_str())) {
+        if let Some(id) = repeated(defaults.iter().map(|p| p.id.as_str())) {
             return Err(SheetError::Invalid(format!("part `{id}` is listed twice")));
         }
-        let mut specs = self.grid.as_ref().map(Grid::planes).unwrap_or_default();
+        let grid = self.grid.clone().unwrap_or_default();
+        let mut specs = grid.planes();
         specs.extend(self.planes.iter().cloned());
         let planes = Planes::new(&specs)?;
-        let mut placed = vec![0; parts.len()];
+        let values = grid.values();
+        let mut variants = Variants::default();
+        let mut placed = vec![0; defaults.len()];
         let instances = self
             .instances
             .iter()
             .map(|spec| {
-                let part = parts
-                    .iter()
-                    .position(|p| p.id == spec.part)
-                    .ok_or_else(|| {
-                        SheetError::Invalid(format!(
-                            "an instance places unknown part `{}`",
-                            spec.part
-                        ))
-                    })?;
-                placed[part] += 1;
+                let template =
+                    defaults
+                        .iter()
+                        .position(|p| p.id == spec.part)
+                        .ok_or_else(|| {
+                            SheetError::Invalid(format!(
+                                "an instance places unknown part `{}`",
+                                spec.part
+                            ))
+                        })?;
+                placed[template] += 1;
                 let name = spec
                     .name
                     .clone()
-                    .unwrap_or_else(|| format!("{}:{}", spec.part, placed[part]));
-                let frame = frame(spec, &planes)
-                    .map_err(|e| SheetError::Invalid(format!("instance `{name}`: {e}")))?;
+                    .unwrap_or_else(|| format!("{}:{}", spec.part, placed[template]));
+                let in_instance = |e: SheetError| match e {
+                    SheetError::Invalid(m) => {
+                        SheetError::Invalid(format!("instance `{name}`: {m}"))
+                    }
+                    e => e,
+                };
+                let params = given(spec, &defaults[template], &values).map_err(in_instance)?;
+                let frame = frame(spec, &planes).map_err(in_instance)?;
+                let part = variants.index(template, params);
                 Ok(Instance { name, part, frame })
             })
             .collect::<Result<Vec<_>, SheetError>>()?;
@@ -171,12 +205,97 @@ impl AssemblySpec {
                 "two instances are named `{name}`"
             )));
         }
+        for (template, part) in defaults.iter().enumerate() {
+            if placed[template] == 0 {
+                variants.index(template, part.params.clone());
+            }
+        }
+        let (parts, renumber) = variants.build(&templates, &defaults)?;
+        let instances = instances
+            .into_iter()
+            .map(|i| Instance {
+                part: renumber[i.part],
+                ..i
+            })
+            .collect();
         Ok(Assembly {
             id: self.id.clone(),
             parts,
             planes,
             instances,
         })
+    }
+}
+
+/// An instance's parameters: the part's defaults with its own values over them.
+fn given(
+    spec: &InstanceSpec,
+    part: &PartSpec,
+    grid: &BTreeMap<String, f64>,
+) -> Result<BTreeMap<String, f64>, SheetError> {
+    let mut params = part.params.clone();
+    for (name, value) in &spec.params {
+        let v = match value {
+            Param::Number(v) => *v,
+            Param::Expression(text) => {
+                let text = text.strip_prefix('=').unwrap_or(text);
+                eval(text, |n| grid.get(n).copied()).map_err(|e| {
+                    SheetError::Invalid(format!("parameter `{name}` = `{text}`: {e}"))
+                })?
+            }
+        };
+        *params.get_mut(name).ok_or_else(|| {
+            SheetError::Invalid(format!("part `{}` has no parameter `{name}`", part.id))
+        })? = v;
+    }
+    Ok(params)
+}
+
+/// The parts as placed: one per part and set of parameter values.
+#[derive(Default)]
+struct Variants(Vec<(usize, BTreeMap<String, f64>)>);
+
+impl Variants {
+    fn index(&mut self, template: usize, params: BTreeMap<String, f64>) -> usize {
+        let key = (template, params);
+        self.0.iter().position(|v| *v == key).unwrap_or_else(|| {
+            self.0.push(key);
+            self.0.len() - 1
+        })
+    }
+
+    /// The parts in the order they are listed (variants in the order first
+    /// placed), and where each variant went.
+    fn build(
+        mut self,
+        templates: &[Value],
+        defaults: &[PartSpec],
+    ) -> Result<(Vec<PartSpec>, Vec<usize>), SheetError> {
+        let mut order: Vec<usize> = (0..self.0.len()).collect();
+        order.sort_by_key(|&i| self.0[i].0);
+        let mut renumber = vec![0; order.len()];
+        for (new, &old) in order.iter().enumerate() {
+            renumber[old] = new;
+        }
+        let parts = order
+            .iter()
+            .map(|&i| {
+                let (template, params) = std::mem::take(&mut self.0[i]);
+                let base = &defaults[template];
+                if params == base.params {
+                    return Ok(base.clone());
+                }
+                let mut part = part_from_value(templates[template].clone(), &params)?;
+                let changed = params
+                    .iter()
+                    .filter(|(k, v)| base.params[*k] != **v)
+                    .map(|(k, v)| format!("{k}={v}"))
+                    .collect::<Vec<_>>();
+                part.id = format!("{}[{}]", base.id, changed.join(","));
+                Ok(part)
+            })
+            .collect::<Result<Vec<_>, SheetError>>()?;
+        Ok((parts, renumber))
     }
 }
 
@@ -500,5 +619,57 @@ mod tests {
     fn a_mistake_in_an_inline_part_names_the_field() {
         let message = invalid(frame_with(|v| v["parts"][0]["thicknes"] = 3.into()));
         assert!(message.contains("thicknes"), "{message}");
+    }
+
+    const BAYS: &str = r#"{ "id": "bays",
+        "parts": [{ "id": "shelf", "thickness": 1.5, "bend_radius": 1.5, "k_factor": 0.4,
+                    "params": { "w": 800, "d": 400 },
+                    "base": { "outline": [[0,0],["=w",0],["=w","=d"],[0,"=d"]] } }],
+        "grid": { "x": { "A": 0, "B": 800, "C": 1400 }, "y": { "front": 0 }, "z": { "top": 0 } },
+        "instances": [
+            { "part": "shelf", "on": "top", "at": "A/front/top" },
+            { "part": "shelf", "on": "top", "at": "B/front/top", "params": { "w": "C-B" } },
+            { "part": "shelf", "on": "top", "at": "B/front/top", "params": { "w": "=C - B", "d": 400 } },
+            { "part": "shelf", "on": "top", "at": "A/front/top", "params": { "w": 800 } }] }"#;
+
+    fn bays(edit: impl FnOnce(&mut serde_json::Value)) -> Result<Assembly, SheetError> {
+        let mut value: serde_json::Value = serde_json::from_str(BAYS).unwrap();
+        edit(&mut value);
+        let spec: AssemblySpec =
+            serde_json::from_value(value).map_err(|e| SheetError::Invalid(e.to_string()))?;
+        spec.resolve(Path::new(""))
+    }
+
+    #[test]
+    fn grid_values_size_the_parts() {
+        let asm = bays(|_| {}).unwrap();
+        let ids: Vec<&str> = asm.parts.iter().map(|p| p.id.as_str()).collect();
+        assert_eq!(ids, ["shelf", "shelf[w=600]"]);
+        assert_eq!(
+            asm.instances.iter().map(|i| i.part).collect::<Vec<_>>(),
+            [0, 1, 1, 0]
+        );
+        assert_eq!(asm.instances[1].name, "shelf:2");
+        let quantities: Vec<usize> = asm.bom().iter().map(|l| l.quantity).collect();
+        assert_eq!(quantities, [2, 2]);
+        let volume = 1.5 * 400.0 * (2.0 * 800.0 + 2.0 * 600.0);
+        assert!((asm.mass().unwrap().volume - volume).abs() < 1e-6);
+        let step = asm.step().unwrap();
+        assert_eq!(step.matches("NEXT_ASSEMBLY_USAGE_OCCURRENCE").count(), 4);
+        assert!(step.contains("'shelf[w=600]'"));
+    }
+
+    #[test]
+    fn a_wrong_parameter_names_the_instance() {
+        let message = invalid(bays(|v| v["instances"][1]["params"]["h"] = 1.into()));
+        assert_eq!(
+            message,
+            "instance `shelf:2`: part `shelf` has no parameter `h`"
+        );
+        let message = invalid(bays(|v| v["instances"][1]["params"]["w"] = "D-B".into()));
+        assert_eq!(
+            message,
+            "instance `shelf:2`: parameter `w` = `D-B`: unknown name `D`"
+        );
     }
 }
