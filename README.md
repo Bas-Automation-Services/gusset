@@ -136,6 +136,10 @@ For an AI agent: build `gusset-mcp` and add it as an MCP server
 - **Parts that fold into themselves** are refused, naming the features and where they meet;
   `clash::clashes` gives the overlapping areas on the flat pattern, `clash::preview` the
   folded sheet anyway with the clash marked.
+- **Assemblies** (`gusset-asm`, `schema/assembly.schema.json`): parts inline or from their own
+  files, placed by an origin and two axes. One STEP with a product structure (each part once,
+  every instance placed, so CAD opens it as an assembly), a parts list, and the mass of the
+  whole.
 
 ## A part
 

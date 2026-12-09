@@ -1,0 +1,4 @@
+{ "id": "post", "thickness": 2, "bend_radius": 2, "k_factor": 0.4,
+  "base": { "outline": [[0, 0], [40, 0], [40, 200], [0, 200]] },
+  "flanges": [{ "id": "f", "on": { "base": 1 }, "angle": 90, "length": 20,
+                "datum": "outer", "position": "outside", "side": "up" }] }

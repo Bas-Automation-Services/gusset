@@ -1,0 +1,2495 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "AssemblySpec",
+  "description": "An assembly as written in `assembly.json`.",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string"
+    },
+    "instances": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/InstanceSpec"
+      }
+    },
+    "parts": {
+      "description": "The parts, inline or from a file. Instances name them by their `id`.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/PartEntry"
+      }
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "parts",
+    "instances"
+  ],
+  "$defs": {
+    "Base": {
+      "type": "object",
+      "properties": {
+        "bulges": {
+          "description": "Per outline edge: 0 for a line, otherwise tan(sweep / 4) of an arc (as\na DXF bulge; positive turns counter-clockwise). No feature sits on an\narc edge. A flange running into a tangent arc (a rounded corner) gets\na relief whose notch runs on to the arc; one meeting an arc at an\nangle ends its bend where the bend's start line meets the arc. All\nlines when empty.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          }
+        },
+        "cone": {
+          "description": "In place of an outline: the part is a rolled cone or cylinder segment.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Cone"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "cutouts": {
+          "description": "Cut-outs in the flat pattern, like holes but any shape.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Cutout"
+          }
+        },
+        "embosses": {
+          "description": "Formed embosses, on the base or any other flat plate.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Emboss"
+          }
+        },
+        "flanged_holes": {
+          "description": "Flanged holes, on the base or any other flat plate.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FlangedHole"
+          }
+        },
+        "holes": {
+          "description": "Holes in the flat pattern (the base frame, which the flat pattern\nshares): on the base, across or inside a bend, or on a flange. Each\nmust lie inside the flat outline or cross it (a round notch), without\ntouching it, and clear of the others.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/Hole"
+          }
+        },
+        "loft": {
+          "description": "In place of an outline: the part is lofted between two polylines,\nmade on a press brake.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Loft"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "louvers": {
+          "description": "Louvers, on the base or any other flat plate.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Louver"
+          }
+        },
+        "outline": {
+          "description": "Counter-clockwise polygon seen from +z. Edge `i` runs from\n`outline[i]` to `outline[i + 1]` (wrapping). Empty for a profile.",
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "format": "double"
+            },
+            "maxItems": 2,
+            "minItems": 2
+          }
+        },
+        "profile": {
+          "description": "In place of an outline: the part is a profile run along a width.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Profile"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "punches": {
+          "description": "Punched shapes, stamped in the flat pattern like holes and cut-outs.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Punch"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "BaseFace": {
+      "type": "string",
+      "enum": [
+        "top",
+        "bottom"
+      ]
+    },
+    "Bend": {
+      "description": "A bend from an edge of the base or of a face joined earlier (`from`) to\nan edge of a face (`to`), which joins that face to the part. The edges\nmust be parallel; the bend runs where they overlap along it. Each face\nis extended or trimmed, square to the bend, to where the bend meets it;\na face trimmed beside the bend gets the part's bend reliefs there, where\nit carries on past the bend.\n\nFaces at an angle get one bend, on the inside of the corner their sheets\nmake. Parallel faces get two (`double`).",
+      "type": "object",
+      "properties": {
+        "bend_radius": {
+          "description": "Inner bend radius for this feature's bends, in place of the part's.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "double": {
+          "description": "Between parallel faces. Default: `deg45` for faces side by side,\n`deg90` for faces that face each other.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DoubleBend"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "fixed": {
+          "description": "The edge that stays where it is in a 45 or 90 degree or full radius\ndouble bend; the other face is extended or trimmed. Default: `from`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FixedEdge"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "from": {
+          "$ref": "#/$defs/FaceEdge"
+        },
+        "id": {
+          "type": "string"
+        },
+        "k_factor": {
+          "description": "K-factor for this feature's bends, in place of the part's.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "to": {
+          "$ref": "#/$defs/FaceEdge"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "from",
+        "to"
+      ]
+    },
+    "BendGusset": {
+      "description": "A gusset: a rib pressed across a bend into its inside, stiffening it. In\na section square to the bend, the sheet runs straight across the corner\nfrom the base's inner face to the flange's (the rib's inner face), with a\ngroove behind it on the outside; the rib's side walls are square to the\nbend axis. The flat pattern is the plain sheet, with the rib's footprint\non the inner face marked.",
+      "type": "object",
+      "properties": {
+        "at": {
+          "description": "Its middle, along the flange's edge from the edge's start. Default:\nthe middle of the bend.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "depth": {
+          "description": "How far the rib's inner face lies inside the inner bend face, along\nthe bend's bisector. Give this or `legs`.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "draft": {
+          "description": "The side walls' slope from square to the bend axis, degrees.",
+          "type": "number",
+          "format": "double",
+          "default": 0.0
+        },
+        "id": {
+          "type": "string"
+        },
+        "legs": {
+          "description": "Where the rib's inner face meets the inner faces: from their virtual\nsharp, along the side the flange sits on, then along the flange.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "maxItems": 2,
+          "minItems": 2
+        },
+        "on": {
+          "description": "The flange whose bend it stiffens.",
+          "type": "string"
+        },
+        "shape": {
+          "$ref": "#/$defs/GussetShape",
+          "default": "flat"
+        },
+        "thickness": {
+          "description": "The rib's wall. Default: the sheet's thickness.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "width": {
+          "description": "Across the rib, at its inner face.",
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "on",
+        "width"
+      ]
+    },
+    "BendLocation": {
+      "description": "Where the bend sits relative to a fold line.",
+      "oneOf": [
+        {
+          "description": "The line is the middle of the bend.",
+          "type": "string",
+          "const": "centerline"
+        },
+        {
+          "description": "The bend starts at the line (on the turning side).",
+          "type": "string",
+          "const": "start"
+        },
+        {
+          "description": "The bend ends at the line.",
+          "type": "string",
+          "const": "end"
+        }
+      ]
+    },
+    "BendPosition": {
+      "description": "Where the bend sits relative to the base edge.",
+      "oneOf": [
+        {
+          "description": "The flange's outer face stays within the base outline.",
+          "type": "string",
+          "const": "inside"
+        },
+        {
+          "description": "The flange's inner face is flush with the base edge.",
+          "type": "string",
+          "const": "outside"
+        },
+        {
+          "description": "The bend starts at the base edge: the base keeps its full size.",
+          "type": "string",
+          "const": "bend_outside"
+        },
+        {
+          "description": "The flange's outer virtual sharp (its outer face's line meeting the\nbase's outer plane) lies on the base edge.",
+          "type": "string",
+          "const": "outer_sharp"
+        },
+        {
+          "description": "The outer bend face touches the plane square to the base through its\nedge: angles above 90 degrees only.",
+          "type": "string",
+          "const": "bend_tangent"
+        }
+      ]
+    },
+    "BendTable": {
+      "description": "Bend compensation by table (DIN 6935): a bend\nunfolds to A + B - x, where A and B are the two legs measured to the bend's\noutside (to the outer faces' virtual sharp for an opening angle of 90\ndegrees or more, else to the outer face's tangent square to the other leg).\nOne table, for the part's thickness; x is interpolated linearly between\nrows and columns, and a value within 0.004 of the table's range counts as\nits end.",
+      "type": "object",
+      "properties": {
+        "angles": {
+          "description": "Opening angles (180 minus the bend angle), ascending, degrees.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          }
+        },
+        "radii": {
+          "description": "Inner bend radii, ascending.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          }
+        },
+        "values": {
+          "description": "x per opening angle (a row each), per radius.",
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "format": "double"
+            }
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "radii",
+        "angles",
+        "values"
+      ]
+    },
+    "Cone": {
+      "description": "A part rolled to a cone or cylinder segment around the z axis: the sheet\nbetween two coaxial arcs, one on z = 0 and one on z = height, both from +x\ncounter-clockwise by `sweep` (a lofted flange between two such arcs, or a\nstraight line rolled around an axis). The arcs lie on one face of the\nsheet; the sheet's ends are cut square to it, so an end of a cone is a\ncone too. The flat pattern is the developed neutral surface (at the\nK-factor): the edge from the arcs' start points runs from (0, 0) to (0, L),\nL the slant length, and the sheet unrolls towards +x, seen from outside.\nHoles, cut-outs and punches go in the flat pattern, inside the sheet (not\nacross its edges): rolled up, their walls stand square to the sheet.\nOther features on it aren't supported yet.",
+      "type": "object",
+      "properties": {
+        "facets": {
+          "description": "Made on a press brake instead of rolled: planar facets, their corners\nat equal angles on both arcs (the arcs' face is the polygon), joined\nby bends with the part's radius. Each bend ends where its face on the\narcs' side meets z = 0 or z = height, cut square to its axis.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Facets"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "height": {
+          "type": "number",
+          "format": "double"
+        },
+        "material": {
+          "description": "The side of the arcs' face the material lies on: away from the axis\nor towards it.",
+          "$ref": "#/$defs/Radial"
+        },
+        "radii": {
+          "description": "The arcs' radii: on z = 0, then on z = height. Equal for a cylinder.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "maxItems": 2,
+          "minItems": 2
+        },
+        "sweep": {
+          "description": "Degrees, below 360.",
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "radii",
+        "height",
+        "sweep",
+        "material"
+      ]
+    },
+    "Contour": {
+      "description": "A profile run along a base edge (a contour flange):\nevery corner of the profile becomes a bend of the part's radius.",
+      "type": "object",
+      "properties": {
+        "along": {
+          "description": "Further base edges the same contour runs along, each next to the one\nbefore, mitered at the corners between them. Full width only.",
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          }
+        },
+        "bend_radius": {
+          "description": "Inner bend radius for this feature's bends, in place of the part's.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "bulges": {
+          "description": "Per segment: 0 for a line, otherwise tan(sweep / 4) of an arc (as a\nDXF bulge; positive turns counter-clockwise, seen with s right and z\nup). An arc must be tangent to its neighbours; it is a bend whose face\non the profile is the arc. All lines when empty.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          }
+        },
+        "face": {
+          "description": "The base face the profile continues. The profile is that face of the\ncontour flange; the material lies on the base's side of it.",
+          "$ref": "#/$defs/BaseFace"
+        },
+        "id": {
+          "type": "string"
+        },
+        "k_factor": {
+          "description": "K-factor for this feature's bends, in place of the part's.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "on": {
+          "description": "A base edge, or a flange's tip. On a tip the section frame is the\nparent's: s continues along the parent, z runs from the parent's outer\nface (outside its last bend: \"bottom\") toward its inner face (\"top\").",
+          "$ref": "#/$defs/EdgeRef"
+        },
+        "profile": {
+          "description": "An open polyline in the edge's section: s outward from the edge (along\nits outward normal), z up from the base's bottom face. Its first line\nleaves the base face it continues; where that line meets the face, the\nfirst bend's corner is. The start point may be anywhere on the line.",
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "format": "double"
+            },
+            "maxItems": 2,
+            "minItems": 2
+          }
+        },
+        "step": {
+          "description": "Every arc of the profile made as several small bends (step or bump\nbending).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StepBend"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "width": {
+          "description": "Partial width on a base edge, with bend reliefs as for a flange; the\nfull edge when absent.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Width"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "on",
+        "profile",
+        "face"
+      ]
+    },
+    "CornerCut": {
+      "description": "A cut across a sheet corner.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "round": {
+              "type": "object",
+              "properties": {
+                "radius": {
+                  "type": "number",
+                  "format": "double"
+                }
+              },
+              "required": [
+                "radius"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "round"
+          ]
+        },
+        {
+          "description": "The same distance back along both edges.",
+          "type": "object",
+          "properties": {
+            "chamfer": {
+              "type": "object",
+              "properties": {
+                "distance": {
+                  "type": "number",
+                  "format": "double"
+                }
+              },
+              "required": [
+                "distance"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "chamfer"
+          ]
+        }
+      ]
+    },
+    "CornerRelief": {
+      "description": "The relief at a corner where two flanges meet.",
+      "type": "object",
+      "properties": {
+        "length": {
+          "description": "An obround's length, end to end, more than its width. Default twice\nits width.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "shape": {
+          "$ref": "#/$defs/CornerShape"
+        },
+        "size": {
+          "description": "Diameter (round), side (square) or width (obround). Default 4T. A\nround or square one larger than the\ndiagonal of where the bends overlap is centred where the bend centre\nlines cross. Smaller, on the bisector through q (where the bend start\nlines cross): its inscribed circle through q, until its corner reaches\nthe circle through q and both flanges' first corners, then at that\ncircle's centre; until then it is cut from the flat\npattern only (folded, the corner is trimmed to bend).",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "shape"
+      ]
+    },
+    "CornerSeam": {
+      "description": "A corner seam between two flanges on neighbouring edges that differ in\nlength, height datum or side: they meet as flanges with the same settings\ndo, each mitered by its own bend, or overlapping.",
+      "type": "object",
+      "properties": {
+        "flanges": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 2,
+          "minItems": 2
+        },
+        "gap": {
+          "description": "Default: the relief's miter gap.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "seam": {
+          "$ref": "#/$defs/Seam"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "flanges"
+      ]
+    },
+    "CornerShape": {
+      "oneOf": [
+        {
+          "description": "Each bend runs to the other's bend start; the flanges stop the miter\ngap apart.",
+          "type": "string",
+          "const": "trim_to_bend"
+        },
+        {
+          "description": "Trim to bend, minus a disc.",
+          "type": "string",
+          "const": "round"
+        },
+        {
+          "description": "Trim to bend, minus a square: its diagonal on the bisector of the two\nedge normals (along the edges at a square corner).",
+          "type": "string",
+          "const": "square"
+        },
+        {
+          "description": "Each bend ends in a straight cut from where both bends start to the\ncorner of its flange; the flat shows that cut (a weld preparation).",
+          "type": "string",
+          "const": "linear_weld"
+        },
+        {
+          "description": "As the linear weld in 3D; the flat shows the corner closed, its flange\nedges meeting (torn when folded).",
+          "type": "string",
+          "const": "tear"
+        },
+        {
+          "description": "A slot with round ends, `size` wide and `length` long, on the\nbisector, centred where the bend centre lines cross. Each bend runs on\nto its flange's end (no trim to bend); the slot must take where they\noverlap. Bends of one bend allowance only.",
+          "type": "string",
+          "const": "obround"
+        },
+        {
+          "description": "Each bend ends where its inner face lies half the miter gap from the\ncorner's symmetry plane, from its start to its end (as a contour's\nlater bends at a miter): folded, the bends keep the miter gap apart.\nIn the base, a half circle of the gap's diameter joins the two bend\nstarts. No `size`. Bends of one bend allowance only.",
+          "type": "string",
+          "const": "constant_width"
+        }
+      ]
+    },
+    "CrossBreak": {
+      "description": "A cross break: a shallow X pressed into a flat face to stiffen it. It\nchanges no geometry here (the folded part is the same): the flat pattern\nmarks its lines, corner to corner of the face's box (along the flange's\nedge for a flange), cut to the face.",
+      "type": "object",
+      "properties": {
+        "on": {
+          "description": "The flange whose face it is on; the base when absent.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "Cutout": {
+      "description": "A cut-out: a closed profile of lines and arcs, counter-clockwise seen\nfrom +z, cut through the flat sheet. Segment `k` runs from `outline[k]`\nto `outline[k + 1]` (wrapping).",
+      "type": "object",
+      "properties": {
+        "bulges": {
+          "description": "Per segment: 0 for a line, otherwise tan(sweep / 4) of an arc (as a\nDXF bulge; positive turns counter-clockwise). All lines when empty.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          }
+        },
+        "outline": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "format": "double"
+            },
+            "maxItems": 2,
+            "minItems": 2
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "outline"
+      ]
+    },
+    "CutoutEdge": {
+      "description": "Edge `edge` of base cut-out `cutout`.",
+      "type": "object",
+      "properties": {
+        "cutout": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "edge": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "cutout",
+        "edge"
+      ]
+    },
+    "DoubleBend": {
+      "description": "Two bends between parallel faces.",
+      "oneOf": [
+        {
+          "description": "Faces side by side: both edges stay, two equal bends of whatever\nangle joins them.",
+          "type": "string",
+          "const": "fixed_edges"
+        },
+        {
+          "description": "Faces side by side: two bends of 45 degrees.",
+          "type": "string",
+          "const": "deg45"
+        },
+        {
+          "description": "Faces facing each other: two bends of 90 degrees and a straight wall.",
+          "type": "string",
+          "const": "deg90"
+        },
+        {
+          "description": "Faces facing each other: one bend of 180 degrees, its inner radius\nhalf the gap between them.",
+          "type": "string",
+          "const": "full_radius"
+        }
+      ]
+    },
+    "EdgeRef": {
+      "description": "The edge a flange is built on.",
+      "oneOf": [
+        {
+          "description": "Base outline edge `i`.",
+          "type": "object",
+          "properties": {
+            "base": {
+              "type": "integer",
+              "format": "uint",
+              "minimum": 0
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "base"
+          ]
+        },
+        {
+          "description": "The free end of the flange with this id (defined earlier in the list),\nof a contour flange (its profile's end), or of a profile part: \"start\"\nor \"end\".",
+          "type": "object",
+          "properties": {
+            "tip": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "tip"
+          ]
+        },
+        {
+          "description": "Edge `edge` of the face with this id (or of \"base\").",
+          "type": "object",
+          "properties": {
+            "face": {
+              "$ref": "#/$defs/FaceEdge"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "face"
+          ]
+        },
+        {
+          "description": "Edge `edge` of base cut-out `cutout` (from its point `edge` to the\nnext): the flange stands into the cut-out (a tab bent out of a\nwindow). A partial width's offsets run from those two points.",
+          "type": "object",
+          "properties": {
+            "cutout": {
+              "$ref": "#/$defs/CutoutEdge"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "cutout"
+          ]
+        }
+      ]
+    },
+    "Emboss": {
+      "description": "An emboss: the sheet pressed out of a flat plate at its thickness,\naround a centre. Seen from the side it rises out of the plate through a\nrounded corner, along a straight wall, and over a second rounded corner\ninto its raised face, `height` above the plate's face on that side. Both\ncorners have `radius` on their inside. At the draft where the corners\nmeet the wall has no length (as forming tools with tangent corners have). The flat pattern keeps the plate\nwhole (the emboss stretches it) and marks the footprint, where the sheet\nleaves the plate. The footprint must lie on one plate, clear of bends.",
+      "type": "object",
+      "properties": {
+        "angle": {
+          "description": "A rectangle's or a bead's turn, counter-clockwise from the frame's x,\ndegrees.",
+          "type": "number",
+          "format": "double",
+          "default": 0.0
+        },
+        "at": {
+          "description": "The centre.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "maxItems": 2,
+          "minItems": 2
+        },
+        "draft": {
+          "description": "The wall's slope from square to the plate, degrees: 0 for a straight\nwall, below 90.",
+          "type": "number",
+          "format": "double",
+          "default": 0.0
+        },
+        "height": {
+          "type": "number",
+          "format": "double"
+        },
+        "id": {
+          "type": "string"
+        },
+        "on": {
+          "description": "The flange or face whose frame `at`, `angle` and `side` are in, as\nfor a punch; the flat pattern's when absent.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "radius": {
+          "description": "Inside radius of both corners. Default: the part's bend radius.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "shape": {
+          "$ref": "#/$defs/EmbossShape"
+        },
+        "side": {
+          "description": "`up`: towards the frame's normal (x cross y: +z in the flat\npattern), `down`: away from it.",
+          "$ref": "#/$defs/Side"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "at",
+        "shape",
+        "height",
+        "side"
+      ]
+    },
+    "EmbossShape": {
+      "description": "An emboss's raised face, measured where the wall meets it (its mold\nline).",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "round": {
+              "type": "object",
+              "properties": {
+                "diameter": {
+                  "type": "number",
+                  "format": "double"
+                }
+              },
+              "required": [
+                "diameter"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "round"
+          ]
+        },
+        {
+          "description": "`width` along x, `length` along y (before the turn), corners rounded\nin plan with `corner_radius`, which must be large enough for the\nsection to turn round them.",
+          "type": "object",
+          "properties": {
+            "rectangle": {
+              "type": "object",
+              "properties": {
+                "corner_radius": {
+                  "type": "number",
+                  "format": "double"
+                },
+                "length": {
+                  "type": "number",
+                  "format": "double"
+                },
+                "width": {
+                  "type": "number",
+                  "format": "double"
+                }
+              },
+              "required": [
+                "width",
+                "length",
+                "corner_radius"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "rectangle"
+          ]
+        },
+        {
+          "description": "A dome: the raised face a spherical cap of inside `radius`, met\nstraight from the corner (no wall, no draft); its size follows from\nthe height, the corner's radius and the crown's.",
+          "type": "object",
+          "properties": {
+            "dome": {
+              "type": "object",
+              "properties": {
+                "radius": {
+                  "type": "number",
+                  "format": "double"
+                }
+              },
+              "required": [
+                "radius"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "dome"
+          ]
+        },
+        {
+          "description": "A bead: the raised face a cylinder of inside `radius` along x (before\nthe turn) with spherical ends, `length` between the ends' centres,\nmet straight from the corner as a dome's.",
+          "type": "object",
+          "properties": {
+            "bead": {
+              "type": "object",
+              "properties": {
+                "length": {
+                  "type": "number",
+                  "format": "double"
+                },
+                "radius": {
+                  "type": "number",
+                  "format": "double"
+                }
+              },
+              "required": [
+                "length",
+                "radius"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "bead"
+          ]
+        }
+      ]
+    },
+    "Face": {
+      "description": "A face: a plate on a plane of its own (in the base frame), joined to the\npart by a bend.",
+      "type": "object",
+      "properties": {
+        "bulges": {
+          "description": "Per outline edge: 0 for a line, otherwise an arc's bulge, as on the\nbase. Bends sit on lines only. All lines when empty.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          }
+        },
+        "cutouts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Cutout"
+          }
+        },
+        "holes": {
+          "description": "Holes and cut-outs in the plane's x, y.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Hole"
+          }
+        },
+        "id": {
+          "type": "string"
+        },
+        "material": {
+          "description": "The sheet lies on the normal's side of the plane (`up`) or the other.",
+          "$ref": "#/$defs/Side"
+        },
+        "origin": {
+          "description": "A point on the plane.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "maxItems": 3,
+          "minItems": 3
+        },
+        "outline": {
+          "description": "Counter-clockwise polygon in the plane's x, y, seen from its normal\n(x cross y). Edge `i` runs from `outline[i]` to `outline[i + 1]`.",
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "format": "double"
+            },
+            "maxItems": 2,
+            "minItems": 2
+          }
+        },
+        "x_axis": {
+          "description": "The plane's x and y directions: unit length, square to each other.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "maxItems": 3,
+          "minItems": 3
+        },
+        "y_axis": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "maxItems": 3,
+          "minItems": 3
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "origin",
+        "x_axis",
+        "y_axis",
+        "outline",
+        "material"
+      ]
+    },
+    "FaceCuts": {
+      "description": "Holes and cut-outs on a flange's face, cut square through it. Positions\nare [along, up]: along the edge the flange stands on (from its start, as\nin the flat), and along the face from the outer mold line, where the\nflange's outer face meets the plane of the outer face it is bent from (for\na 90-degree flange: the height over that face). Cut-outs run\ncounter-clockwise in [along, up]. They stay on the flat of the face, clear\nof its bends; across its tip or ends they are notches.",
+      "type": "object",
+      "properties": {
+        "cutouts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Cutout"
+          }
+        },
+        "holes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Hole"
+          }
+        },
+        "on": {
+          "description": "The flange (or a flange on its tip) whose face they are on.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "on"
+      ]
+    },
+    "FaceEdge": {
+      "description": "Edge `edge` of the base's outline (face \"base\") or of a face's.",
+      "type": "object",
+      "properties": {
+        "edge": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "face": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "face",
+        "edge"
+      ]
+    },
+    "Facets": {
+      "description": "How many facets a press-brake cone gets: a number of bends, or the fewest\nfacets at which every facet keeps within a limit, measured on the larger\narc.",
+      "oneOf": [
+        {
+          "description": "The most a facet's chord lies off its arc (mm).",
+          "type": "object",
+          "properties": {
+            "chord_tolerance": {
+              "type": "number",
+              "format": "double"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "chord_tolerance"
+          ]
+        },
+        {
+          "description": "The most a facet turns from the arc at its corners (degrees): half\nthe angle it spans.",
+          "type": "object",
+          "properties": {
+            "facet_angle": {
+              "type": "number",
+              "format": "double"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "facet_angle"
+          ]
+        },
+        {
+          "description": "The longest a facet's chord is (mm).",
+          "type": "object",
+          "properties": {
+            "facet_distance": {
+              "type": "number",
+              "format": "double"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "facet_distance"
+          ]
+        },
+        {
+          "description": "The number of bends: one facet more, each spanning the same angle.",
+          "type": "object",
+          "properties": {
+            "bends": {
+              "type": "integer",
+              "format": "uint",
+              "minimum": 0
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "bends"
+          ]
+        },
+        {
+          "description": "The most flat length from one bend to the next, or from the sheet's\nend to its first bend: between their centre lines' ends on the larger\narc, in the flat (mm).",
+          "type": "object",
+          "properties": {
+            "pitch": {
+              "type": "number",
+              "format": "double"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "pitch"
+          ]
+        }
+      ]
+    },
+    "FixedEdge": {
+      "description": "Which of a bend's edges stays.",
+      "type": "string",
+      "enum": [
+        "from",
+        "to"
+      ]
+    },
+    "Flange": {
+      "description": "A straight flange along the edge it is built on: the full length, or a\npart of it on a base edge. For a flange on a flange, \"base\" in the datum\nand position docs means the parent flange.",
+      "type": "object",
+      "properties": {
+        "angle": {
+          "description": "Bend angle: how far the flange turns away from the base plane.\n0 continues the base, 90 is perpendicular, 135 leans back over the base.",
+          "type": "number",
+          "format": "double"
+        },
+        "bend_radius": {
+          "description": "Inner bend radius for this feature's bends, in place of the part's.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "datum": {
+          "$ref": "#/$defs/HeightDatum"
+        },
+        "id": {
+          "type": "string"
+        },
+        "k_factor": {
+          "description": "K-factor for this feature's bends, in place of the part's.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "length": {
+          "description": "Flange height, measured as `datum` says.",
+          "type": "number",
+          "format": "double"
+        },
+        "on": {
+          "$ref": "#/$defs/EdgeRef"
+        },
+        "position": {
+          "$ref": "#/$defs/BendPosition"
+        },
+        "side": {
+          "$ref": "#/$defs/Side"
+        },
+        "step": {
+          "description": "Made as several small bends (step or bump bending) instead of one\nbend of this radius.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StepBend"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "tip_corners": {
+          "description": "Both corners of its free tip rounded or chamfered, where the flange's ends are square to it.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CornerCut"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "width": {
+          "description": "Partial width on a base edge; the full edge when absent. A flange on\na tip always spans its parent.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Width"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "on",
+        "angle",
+        "length",
+        "datum",
+        "position",
+        "side"
+      ]
+    },
+    "FlangedHole": {
+      "description": "A flanged hole: the sheet round a hole pressed out of a flat plate into a\ncollar. Seen from the side the sheet leaves the plate over a rounded corner\n(`radius` on its inside) and runs along the collar's wall, straight or\ndrafted inwards, to its end, cut square to the wall. The hole's measures\nare its inside wall's: its shape where it (extended) meets the plate face\nthe sheet leaves, and `height` from that face to where it ends. The flat\npattern holds the pre-hole: the collar developed along its neutral fibre\n(the corner at the bend's K-factor, then the wall) back into the plate;\nand marks the footprint. The footprint must lie on one plate, clear of\nbends.",
+      "type": "object",
+      "properties": {
+        "angle": {
+          "description": "A rectangle's turn, counter-clockwise from the frame's x, degrees.",
+          "type": "number",
+          "format": "double",
+          "default": 0.0
+        },
+        "at": {
+          "description": "The centre.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "maxItems": 2,
+          "minItems": 2
+        },
+        "draft": {
+          "description": "The wall's slope from square to the plate, inwards, degrees: 0 for a\nstraight collar, below 90.",
+          "type": "number",
+          "format": "double",
+          "default": 0.0
+        },
+        "height": {
+          "type": "number",
+          "format": "double"
+        },
+        "id": {
+          "type": "string"
+        },
+        "on": {
+          "description": "The flange or face whose frame `at` and `side` are in, as for an\nemboss; the flat pattern's when absent.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "radius": {
+          "description": "Inside radius of the corner. Default: the part's bend radius.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "shape": {
+          "$ref": "#/$defs/HoleShape"
+        },
+        "side": {
+          "description": "`up`: the collar rises towards the frame's normal, `down`: away from\nit.",
+          "$ref": "#/$defs/Side"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "at",
+        "shape",
+        "height",
+        "side"
+      ]
+    },
+    "FoldLine": {
+      "description": "A bend along a straight line across the base, or across a flange, hem or\ncontour strip in the flat (it folds that strip): the part to the right of\n`line[0] -> line[1]` (seen from +z) turns, the rest stays. On a strip the\nside away from the strip's own bend turns, whichever way the line runs.\nUses the part's bend radius.",
+      "type": "object",
+      "properties": {
+        "angle": {
+          "type": "number",
+          "format": "double"
+        },
+        "bend_radius": {
+          "description": "Inner bend radius for this feature's bends, in place of the part's.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "bounded": {
+          "description": "Bend only the sheet the line crosses between its two points (up to\n180 degrees); sheet beside them stays, or turns with what it sits on.\nOtherwise the line runs on across the part.",
+          "type": "boolean"
+        },
+        "id": {
+          "type": "string"
+        },
+        "k_factor": {
+          "description": "K-factor for this feature's bends, in place of the part's.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "line": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "format": "double"
+            },
+            "maxItems": 2,
+            "minItems": 2
+          },
+          "maxItems": 2,
+          "minItems": 2
+        },
+        "location": {
+          "$ref": "#/$defs/BendLocation"
+        },
+        "side": {
+          "$ref": "#/$defs/Side"
+        },
+        "step": {
+          "description": "Made as several small bends (step or bump bending) instead of one\nbend of this radius.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StepBend"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "line",
+        "angle",
+        "location",
+        "side"
+      ]
+    },
+    "GussetShape": {
+      "oneOf": [
+        {
+          "description": "A flat inner face between straight side walls.",
+          "type": "string",
+          "const": "flat"
+        },
+        {
+          "description": "A half round across the rib.",
+          "type": "string",
+          "const": "round"
+        }
+      ]
+    },
+    "Hand": {
+      "type": "string",
+      "enum": [
+        "left",
+        "right"
+      ]
+    },
+    "HeightDatum": {
+      "description": "Where the flange height is measured from.",
+      "oneOf": [
+        {
+          "description": "From the outside of the base, along the flange.",
+          "type": "string",
+          "const": "outer"
+        },
+        {
+          "description": "From the inside of the base, along the flange.",
+          "type": "string",
+          "const": "inner"
+        },
+        {
+          "description": "From the tangent at the end of the bend, along the flange.",
+          "type": "string",
+          "const": "tangent"
+        },
+        {
+          "description": "From the outside of the base, perpendicular to the base.",
+          "type": "string",
+          "const": "outer_ortho"
+        },
+        {
+          "description": "From the inside of the base, perpendicular to the base.",
+          "type": "string",
+          "const": "inner_ortho"
+        }
+      ]
+    },
+    "Hem": {
+      "description": "An edge folded back over itself.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "k_factor": {
+          "description": "K-factor for its bends, in place of the part's.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "kind": {
+          "$ref": "#/$defs/HemKind"
+        },
+        "on": {
+          "$ref": "#/$defs/EdgeRef"
+        },
+        "side": {
+          "description": "The side it folds over: as for flanges.",
+          "$ref": "#/$defs/Side"
+        },
+        "width": {
+          "description": "Partial width on a base edge, with bend reliefs as for a flange; the\nfull edge when absent.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Width"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "on",
+        "kind",
+        "side"
+      ]
+    },
+    "HemKind": {
+      "oneOf": [
+        {
+          "description": "One 180-degree fold: inner radius gap/2, `length` from the edge to the end.",
+          "type": "object",
+          "properties": {
+            "single": {
+              "type": "object",
+              "properties": {
+                "gap": {
+                  "type": "number",
+                  "format": "double"
+                },
+                "length": {
+                  "type": "number",
+                  "format": "double"
+                }
+              },
+              "required": [
+                "gap",
+                "length"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "single"
+          ]
+        },
+        {
+          "description": "Folded twice into three layers with `gap` between them; `length` from\nthe edge to the far fold.",
+          "type": "object",
+          "properties": {
+            "double": {
+              "type": "object",
+              "properties": {
+                "gap": {
+                  "type": "number",
+                  "format": "double"
+                },
+                "length": {
+                  "type": "number",
+                  "format": "double"
+                }
+              },
+              "required": [
+                "gap",
+                "length"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "double"
+          ]
+        },
+        {
+          "description": "One bend of `angle` (180..360) around `radius`, closed by a straight\ntail that ends T/4 above the sheet.",
+          "type": "object",
+          "properties": {
+            "teardrop": {
+              "type": "object",
+              "properties": {
+                "angle": {
+                  "type": "number",
+                  "format": "double"
+                },
+                "radius": {
+                  "type": "number",
+                  "format": "double"
+                }
+              },
+              "required": [
+                "radius",
+                "angle"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "teardrop"
+          ]
+        },
+        {
+          "description": "One bend of `angle` around `radius`, no tail.",
+          "type": "object",
+          "properties": {
+            "rolled": {
+              "type": "object",
+              "properties": {
+                "angle": {
+                  "type": "number",
+                  "format": "double"
+                },
+                "radius": {
+                  "type": "number",
+                  "format": "double"
+                }
+              },
+              "required": [
+                "radius",
+                "angle"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "rolled"
+          ]
+        }
+      ]
+    },
+    "Hole": {
+      "description": "A circular hole, cut through the flat sheet.",
+      "type": "object",
+      "properties": {
+        "center": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "maxItems": 2,
+          "minItems": 2
+        },
+        "diameter": {
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "center",
+        "diameter"
+      ]
+    },
+    "HoleShape": {
+      "description": "A flanged hole's inside wall where it meets the plate's face.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "round": {
+              "type": "object",
+              "properties": {
+                "diameter": {
+                  "type": "number",
+                  "format": "double"
+                }
+              },
+              "required": [
+                "diameter"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "round"
+          ]
+        },
+        {
+          "description": "`width` along x, `length` along y (before the turn), corners rounded\nin plan with `corner_radius`.",
+          "type": "object",
+          "properties": {
+            "rectangle": {
+              "type": "object",
+              "properties": {
+                "corner_radius": {
+                  "type": "number",
+                  "format": "double"
+                },
+                "length": {
+                  "type": "number",
+                  "format": "double"
+                },
+                "width": {
+                  "type": "number",
+                  "format": "double"
+                }
+              },
+              "required": [
+                "width",
+                "length",
+                "corner_radius"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "rectangle"
+          ]
+        }
+      ]
+    },
+    "InstanceSpec": {
+      "description": "One placed copy of a part: the part's own axes put at `origin`, its x\naxis along `x` and its z axis (the base's normal) along `z`, in mm.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "Default `<part>:<n>`, numbered per part from 1 in file order.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "origin": {
+          "type": "array",
+          "default": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "maxItems": 3,
+          "minItems": 3
+        },
+        "part": {
+          "description": "The `id` of the part placed.",
+          "type": "string"
+        },
+        "x": {
+          "type": "array",
+          "default": [
+            1.0,
+            0.0,
+            0.0
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "maxItems": 3,
+          "minItems": 3
+        },
+        "z": {
+          "description": "Square to `x`.",
+          "type": "array",
+          "default": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "maxItems": 3,
+          "minItems": 3
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "part"
+      ]
+    },
+    "Jog": {
+      "description": "A Z-step: the part to the right of `line[0] -> line[1]` (seen from +z)\nsteps up or down by `offset` and runs on parallel. Two folds of `angle`:\nthe first starts at the line, the second turns back after a straight\nrun, so that the faces move by `offset` (bottom faces for up, top faces\nfor down: (2R + T)(1 - cos angle) + run sin angle).",
+      "type": "object",
+      "properties": {
+        "angle": {
+          "description": "Default 90.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "id": {
+          "type": "string"
+        },
+        "line": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "format": "double"
+            },
+            "maxItems": 2,
+            "minItems": 2
+          },
+          "maxItems": 2,
+          "minItems": 2
+        },
+        "offset": {
+          "type": "number",
+          "format": "double"
+        },
+        "side": {
+          "$ref": "#/$defs/Side"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "line",
+        "offset",
+        "side"
+      ]
+    },
+    "Loft": {
+      "description": "A sheet lofted between two open polylines, `bottom` on z = 0 and `top`\non z = height, made on a press brake: a planar facet between each pair of\nmatching segments (they must run the same way), joined by bends with the\npart's radius along the lines between matching corners. Both turn left\nat every corner (counter-clockwise seen from +z), so a closed shape runs\nround with a gap. The polylines' face is the polygon. Each bend ends where its face on the\npolylines' side meets z = 0 or z = height, cut square to its axis.\nHoles, cut-outs and punches lie in its flat pattern, as on a cone.",
+      "type": "object",
+      "properties": {
+        "bottom": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "format": "double"
+            },
+            "maxItems": 2,
+            "minItems": 2
+          }
+        },
+        "height": {
+          "type": "number",
+          "format": "double"
+        },
+        "material": {
+          "description": "The side of the polylines' face the material lies on: outside the\nshape they turn round (to the right of the way they run), or inside.",
+          "$ref": "#/$defs/Radial"
+        },
+        "top": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "format": "double"
+            },
+            "maxItems": 2,
+            "minItems": 2
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "bottom",
+        "top",
+        "height",
+        "material"
+      ]
+    },
+    "Louver": {
+      "description": "A louver: a hood pressed out of a flat plate beside a lance, a straight\ncut it opens at. Seen across the lance, the sheet leaves the plate over a\nrounded corner (`bend_radius` on its inside; 0 for a sharp one) and runs\nround the hood, a quarter circle of inside radius `radius` about an axis\non the lance in the plate's face it leaves, down to the lance, `radius`\n+ T past that face. Its ends turn the same section a quarter turn about\naxes square to the plate through the hood's ends (spheres, tori). The\nflat pattern keeps the plate whole and marks the footprint, the lance one\nof its sides. The footprint must lie on one plate, clear of bends.",
+      "type": "object",
+      "properties": {
+        "angle": {
+          "description": "The way it opens, from the hood across the lance: counter-clockwise\nfrom the frame's x, degrees. The lance runs square to it.",
+          "type": "number",
+          "format": "double",
+          "default": 0.0
+        },
+        "at": {
+          "description": "The hood's middle, on the lance.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "maxItems": 2,
+          "minItems": 2
+        },
+        "bend_radius": {
+          "description": "Inside radius where the sheet leaves the plate, 0 or more. Default:\nthe part's bend radius.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "id": {
+          "type": "string"
+        },
+        "length": {
+          "description": "The hood's straight length, between its ends' axes.",
+          "type": "number",
+          "format": "double"
+        },
+        "on": {
+          "description": "The flange or face whose frame `at`, `angle` and `side` are in, as\nfor an emboss; the flat pattern's when absent.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "radius": {
+          "description": "The hood's inside radius, more than the thickness.",
+          "type": "number",
+          "format": "double"
+        },
+        "side": {
+          "description": "`up`: the hood rises towards the frame's normal, `down`: away from it.",
+          "$ref": "#/$defs/Side"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "at",
+        "length",
+        "radius",
+        "side"
+      ]
+    },
+    "PartEntry": {
+      "anyOf": [
+        {
+          "description": "A part spec in its own file, relative to the assembly file.",
+          "type": "object",
+          "properties": {
+            "file": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "file"
+          ]
+        },
+        {
+          "$ref": "#/$defs/PartSpec"
+        }
+      ]
+    },
+    "PartSpec": {
+      "type": "object",
+      "properties": {
+        "base": {
+          "$ref": "#/$defs/Base"
+        },
+        "bend_order": {
+          "description": "Bends to make first, in this order, by the names the flat pattern\ngives them (a feature's id; its further bends `id.2`, `id.3`, ...). The\nrest follow in the default order: the bends furthest from the base\nfirst, then as listed in the flat pattern.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "bend_radius": {
+          "description": "Inner bend radius, used by every bend.",
+          "type": "number",
+          "format": "double"
+        },
+        "bend_table": {
+          "description": "Bend compensation from a table instead, for every bend without a\n`k_factor` of its own.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BendTable"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "bends": {
+          "description": "Bends joining an edge of the base or a face to an edge of another\nface, in build order.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Bend"
+          }
+        },
+        "contours": {
+          "description": "Contour flanges, built after the flanges.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Contour"
+          }
+        },
+        "corner_seams": {
+          "description": "Corner seams between two flanges built as separate features (with\ndifferent settings), which otherwise meet by build order.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CornerSeam"
+          }
+        },
+        "cross_breaks": {
+          "description": "Cross breaks: marked in the flat pattern only.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CrossBreak"
+          }
+        },
+        "face_cuts": {
+          "description": "Holes and cut-outs placed on a flange's face instead of in the flat.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FaceCuts"
+          }
+        },
+        "faces": {
+          "description": "Faces on planes of their own, each joined to the base or an earlier\nface by one of `bends`.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Face"
+          }
+        },
+        "flanges": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/Flange"
+          }
+        },
+        "folds": {
+          "description": "Bends along a line across the base.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FoldLine"
+          }
+        },
+        "gussets": {
+          "description": "Gussets: ribs pressed into the inside of a flange's bend.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/BendGusset"
+          }
+        },
+        "hems": {
+          "description": "Hems, built after the flanges (so a hem can sit on a flange's tip).",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Hem"
+          }
+        },
+        "id": {
+          "type": "string"
+        },
+        "jogs": {
+          "description": "Z-steps across the base: two folds each.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Jog"
+          }
+        },
+        "k_factor": {
+          "description": "Linear unfold: neutral layer at `k_factor * thickness` from the inside.",
+          "type": "number",
+          "format": "double"
+        },
+        "relief": {
+          "description": "Bend reliefs for flanges narrower than their edge. Default: width T,\ndepth T/2, minimum remnant 2T.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Relief"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "tab_slots": {
+          "description": "Tabs on a flange's tip into slots in a face of the same part.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TabSlot"
+          }
+        },
+        "thickness": {
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "thickness",
+        "bend_radius",
+        "k_factor",
+        "base"
+      ]
+    },
+    "Profile": {
+      "description": "A part made from a profile run along a width (a contour flange as the\nfirst feature). The profile is one face of the sheet; every\nsharp corner is a bend of the part's radius and a tangent arc a bend with\nthe arc's radius, as for a contour flange on an edge. Its first straight\nline on z = 0 with the material above it, or on z = T with the material\nbelow it, is the base plate (z = 0..T): the flat pattern, holes and\ncut-outs use the base's frame, as for an outline. Flanges and hems may sit\non its free ends, `{\"tip\": \"start\"}` and `{\"tip\": \"end\"}` (`up` turns as\nthe profile's last bend before that end; an end without a bend is the base\nplate's edge there), on each other's tips, and on the\nbase plate's edges: 0 at y = lo, 1 at x = width, 2 at y = hi, 3 at x = 0\n(the profile is built first: those meet its bends by build order).\nContour flanges and folds go on it as on an outline.",
+      "type": "object",
+      "properties": {
+        "bulges": {
+          "description": "Per segment: 0 for a line, otherwise tan(sweep / 4) of an arc (as a\nDXF bulge; positive turns counter-clockwise, seen with y right and z\nup). All lines when empty.",
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          }
+        },
+        "material": {
+          "description": "The side of the profile the material lies on, going along the points\nseen with y right and z up.",
+          "$ref": "#/$defs/Hand"
+        },
+        "points": {
+          "description": "An open polyline in the YZ plane: [y, z].",
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "format": "double"
+            },
+            "maxItems": 2,
+            "minItems": 2
+          }
+        },
+        "step": {
+          "description": "Every arc made as several small bends (step or bump bending).",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StepBend"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "width": {
+          "description": "Run along +x from x = 0.",
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "points",
+        "material",
+        "width"
+      ]
+    },
+    "Punch": {
+      "description": "A punch: holes and cut-outs drawn around (0, 0), stamped at each point\nand turned counter-clockwise by `angle` degrees. The flat pattern lists\nevery stamp (id, centre, angle) for the punch press.",
+      "type": "object",
+      "properties": {
+        "angle": {
+          "type": "number",
+          "format": "double",
+          "default": 0.0
+        },
+        "at": {
+          "description": "The stamps' centres.",
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "format": "double"
+            },
+            "maxItems": 2,
+            "minItems": 2
+          }
+        },
+        "cutouts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Cutout"
+          }
+        },
+        "holes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Hole"
+          }
+        },
+        "id": {
+          "description": "The punch's ID, as the flat pattern marks it.",
+          "type": "string"
+        },
+        "on": {
+          "description": "The flange or face whose frame the stamps are in. On a flange (or a\nflange on its tip): [along, up] as for face cuts, its normal along\ncross up; the stamps stay on its flat, clear of its bends. On a face:\nthe face's x, y, its normal x cross y. The flat pattern's frame when\nabsent.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "at"
+      ]
+    },
+    "Radial": {
+      "type": "string",
+      "enum": [
+        "outside",
+        "inside"
+      ]
+    },
+    "Relief": {
+      "description": "A bend relief: a notch next to each end of a partial flange, outside its\nwidth.",
+      "type": "object",
+      "properties": {
+        "corner": {
+          "description": "How a corner where two flanges meet is relieved. Default: trim to bend.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CornerRelief"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "depth": {
+          "description": "How far the notch reaches past the start of the bend, into the base.",
+          "type": "number",
+          "format": "double"
+        },
+        "minimum_remnant": {
+          "description": "A notch leaving no more than this of the base edge to its corner runs\non to the neighbouring edge instead (next to an arc the remnant stays).",
+          "type": "number",
+          "format": "double"
+        },
+        "miter_gap": {
+          "description": "Where two flanges meet at a corner: the gap between their inner\ncorners. Default T.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "seam": {
+          "description": "How two flanges meeting at a corner close it.\nDefault: mitered.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Seam"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "shape": {
+          "description": "Straight (rectangular) by default.",
+          "$ref": "#/$defs/ReliefShape"
+        },
+        "transition": {
+          "description": "How a strip's free end next to an edge that isn't square to it (or an\narc at an angle) shows. Default: none.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Transition"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "width": {
+          "description": "Notch width along the edge.",
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "width",
+        "depth",
+        "minimum_remnant"
+      ]
+    },
+    "ReliefShape": {
+      "description": "The notch's end, past the start of the bend.",
+      "oneOf": [
+        {
+          "description": "Square end at `depth` past the bend start.",
+          "type": "string",
+          "const": "straight"
+        },
+        {
+          "description": "Semicircular end of diameter `width`, reaching `depth` past the bend\nstart (so `depth` must be at least `width / 2`).",
+          "type": "string",
+          "const": "round"
+        },
+        {
+          "description": "Torn, not cut: a 0.01 x 0.01 mm notch in 3D (whatever `width` and\n`depth` say), none in the flat.",
+          "type": "string",
+          "const": "tear"
+        }
+      ]
+    },
+    "Seam": {
+      "description": "How two flanges meeting at a corner close it.",
+      "oneOf": [
+        {
+          "description": "Each flange stops half the miter gap from the corner's symmetry plane.",
+          "type": "string",
+          "const": "miter"
+        },
+        {
+          "description": "The flange on the edge that ends at the corner (in outline order) runs\non over the other's end; the other stops the miter gap short of it.",
+          "type": "string",
+          "const": "overlap"
+        },
+        {
+          "description": "The flange on the edge that starts at the corner runs on over the\nother's end.",
+          "type": "string",
+          "const": "reverse_overlap"
+        },
+        {
+          "description": "Both flanges end square, their inner faces' corners the miter gap\napart: each stops gap / sqrt 2 short of the other's inner face.",
+          "type": "string",
+          "const": "butt"
+        }
+      ]
+    },
+    "Side": {
+      "description": "Which way the flange bends. On a base edge: `Up` toward +z. On a tip:\n`Up` turns the same way as the parent flange (a return lip, C-profile),\n`Down` the opposite way (a Z-step).",
+      "type": "string",
+      "enum": [
+        "up",
+        "down"
+      ]
+    },
+    "StepBend": {
+      "description": "A bend of radius R through angle A made on a press brake as n small bends\n(hits) of A / n each, with flat facets between them: each facet touches\nthe arc of R at its middle, so the legs before and after stay where the\nsingle bend puts them. R is the bend's own radius: a flange's or fold's\ninner radius, an arc's radius on the profile. Give exactly one of\n`bends`, `chord_tolerance`, `facet_angle`, `facet_distance` and `pitch`:\nthe fewest hits within it.",
+      "type": "object",
+      "properties": {
+        "bends": {
+          "description": "The number of hits.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 0
+        },
+        "chord_tolerance": {
+          "description": "The most a corner between facets lies outside the arc of R (mm).",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "facet_angle": {
+          "description": "The most a facet turns from the arc at its ends (degrees): half a\nhit's angle.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "facet_distance": {
+          "description": "The longest a facet is, corner to corner on the arc's face (mm).",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "pitch": {
+          "description": "The most flat length from one hit's centre line to the next (mm).",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "radius": {
+          "description": "Inner radius of each hit; the part's bend radius when absent (for a\ncontour, its own bend radius if it has one).",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        }
+      },
+      "additionalProperties": false
+    },
+    "TabSlot": {
+      "description": "Tabs on a flange's tip and slots where that tip lands on a face of the\nsame part (a self-locating box). Folded, the tip must stand a gap off the\nface (touching, the two would be one) and meet it square on; the tabs\nreach through their slots.",
+      "type": "object",
+      "properties": {
+        "clearance": {
+          "description": "Around each tab in its slot, at its ends (along the tip). Default 0.1.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "clearance_across": {
+          "description": "Around each tab in its slot, across the sheet. Default 0.1.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "count": {
+          "description": "How many tabs, spaced equally from the first's start to the last's\nend between the offsets (one: at the start offset).",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "face": {
+          "description": "The flange whose face takes the slots.",
+          "type": "string"
+        },
+        "height": {
+          "description": "How far a tab reaches past the tip. Default: through the face (the\ngap plus the thickness).",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "length": {
+          "description": "Each tab's length along the tip.",
+          "type": "number",
+          "format": "double"
+        },
+        "offset_end": {
+          "description": "From the last tab to the tip's end. Default 0.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "offset_start": {
+          "description": "From the tip's start (along its base edge's direction) to the first\ntab. Default 0.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "tip": {
+          "description": "The flange whose tip carries the tabs.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "tip",
+        "face",
+        "count",
+        "length"
+      ]
+    },
+    "Transition": {
+      "description": "A bend transition: the end of a strip next to an edge that isn't square\nto it. With none (or a straight line) the flange ends square at the\nvertex and the bend in a straight cut from where its start line meets the\nneighbouring edge to the vertex at its far edge.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "none"
+          ]
+        },
+        {
+          "description": "The same as none.",
+          "type": "string",
+          "const": "straight_line"
+        },
+        {
+          "description": "The flat shows the strip ending square through the vertex (the\nfolded part as with none).",
+          "type": "string",
+          "const": "intersection"
+        },
+        {
+          "description": "As intersection, the corner at the vertex rounded with the bend\nradius.",
+          "type": "string",
+          "const": "arc"
+        },
+        {
+          "description": "The bend ends square where it first meets the neighbouring edge or\nthe vertex, the flange at the vertex; the base runs along the bend\nstart line to the neighbouring edge. Flat and folded.",
+          "type": "string",
+          "const": "trim_to_bend"
+        }
+      ]
+    },
+    "Width": {
+      "description": "Where a partial flange sits on its base edge `a -> b`.",
+      "type": "object",
+      "properties": {
+        "offset_end": {
+          "description": "Gap between the flange and `b` (outline[i + 1]).",
+          "type": "number",
+          "format": "double"
+        },
+        "offset_start": {
+          "description": "Gap between `a` (outline[i]) and the flange.",
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "offset_start",
+        "offset_end"
+      ]
+    }
+  }
+}

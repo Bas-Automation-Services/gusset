@@ -1,0 +1,14 @@
+{
+  "id": "frame",
+  "parts": [
+    { "id": "plate", "thickness": 3, "bend_radius": 3, "k_factor": 0.4,
+      "base": { "outline": [[0, 0], [100, 0], [100, 50], [0, 50]],
+                "holes": [{ "center": [50, 25], "diameter": 10 }] } },
+    { "file": "post.json" }
+  ],
+  "instances": [
+    { "part": "plate" },
+    { "part": "plate", "origin": [0, 0, 200] },
+    { "part": "post", "name": "upright", "origin": [30, 10, 3], "x": [1, 0, 0], "z": [0, -1, 0] }
+  ]
+}

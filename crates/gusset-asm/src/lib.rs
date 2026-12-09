@@ -1,0 +1,403 @@
+//! Assemblies: sheet metal parts placed by transform, written as one STEP
+//! with a product structure (each part once, every instance placed) and
+//! counted in a parts list.
+
+use gusset_sheet::fold::{exact_mass, fold, Mass};
+use gusset_sheet::spec::PartSpec;
+use gusset_sheet::SheetError;
+use opengeometry::brep::Frame3;
+use opengeometry::exchange::{export_step_assembly_in, StepInstance, StepPart};
+use schemars::JsonSchema;
+use serde::de::Error as _;
+use serde::{Deserialize, Deserializer, Serialize};
+use std::path::Path;
+
+/// An assembly as written in `assembly.json`.
+#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AssemblySpec {
+    pub id: String,
+    /// The parts, inline or from a file. Instances name them by their `id`.
+    pub parts: Vec<PartEntry>,
+    pub instances: Vec<InstanceSpec>,
+}
+
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+#[serde(untagged)]
+pub enum PartEntry {
+    /// A part spec in its own file, relative to the assembly file.
+    File {
+        file: String,
+    },
+    Inline(Box<PartSpec>),
+}
+
+// By hand rather than untagged, so a mistake in an inline part reports the
+// part's own error instead of "matched no variant".
+impl<'de> Deserialize<'de> for PartEntry {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct File {
+            file: String,
+        }
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if value.get("file").is_some() {
+            let File { file } = File::deserialize(value).map_err(D::Error::custom)?;
+            return Ok(Self::File { file });
+        }
+        let spec = PartSpec::deserialize(value).map_err(D::Error::custom)?;
+        Ok(Self::Inline(Box::new(spec)))
+    }
+}
+
+/// One placed copy of a part: the part's own axes put at `origin`, its x
+/// axis along `x` and its z axis (the base's normal) along `z`, in mm.
+#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct InstanceSpec {
+    /// The `id` of the part placed.
+    pub part: String,
+    /// Default `<part>:<n>`, numbered per part from 1 in file order.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub origin: [f64; 3],
+    #[serde(default = "x_axis")]
+    pub x: [f64; 3],
+    /// Square to `x`.
+    #[serde(default = "z_axis")]
+    pub z: [f64; 3],
+}
+
+fn x_axis() -> [f64; 3] {
+    [1.0, 0.0, 0.0]
+}
+
+fn z_axis() -> [f64; 3] {
+    [0.0, 0.0, 1.0]
+}
+
+/// An assembly with its files read and its instances checked.
+#[derive(Clone, Debug)]
+pub struct Assembly {
+    pub id: String,
+    pub parts: Vec<PartSpec>,
+    pub instances: Vec<Instance>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Instance {
+    pub name: String,
+    /// Index into `Assembly::parts`.
+    pub part: usize,
+    pub frame: Frame3,
+}
+
+/// One line of the parts list, in the order the parts are first placed.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct BomLine {
+    pub item: usize,
+    pub part: String,
+    pub quantity: usize,
+}
+
+/// Reads an assembly file; part files are found next to it.
+pub fn load(path: &Path) -> Result<Assembly, SheetError> {
+    let spec: AssemblySpec = read_json(path)?;
+    spec.resolve(path.parent().unwrap_or(Path::new("")))
+}
+
+fn read_json<T: for<'de> Deserialize<'de>>(path: &Path) -> Result<T, SheetError> {
+    let text = std::fs::read_to_string(path)
+        .map_err(|e| SheetError::Invalid(format!("{}: {e}", path.display())))?;
+    serde_json::from_str(&text).map_err(|e| SheetError::Invalid(format!("{}: {e}", path.display())))
+}
+
+impl AssemblySpec {
+    /// Reads the part files (relative to `dir`) and checks the instances.
+    pub fn resolve(&self, dir: &Path) -> Result<Assembly, SheetError> {
+        let parts = self
+            .parts
+            .iter()
+            .map(|entry| match entry {
+                PartEntry::Inline(spec) => Ok((**spec).clone()),
+                PartEntry::File { file } => read_json(&dir.join(file)),
+            })
+            .collect::<Result<Vec<PartSpec>, _>>()?;
+        if let Some(id) = repeated(parts.iter().map(|p| p.id.as_str())) {
+            return Err(SheetError::Invalid(format!("part `{id}` is listed twice")));
+        }
+        let mut placed = vec![0; parts.len()];
+        let instances = self
+            .instances
+            .iter()
+            .map(|spec| {
+                let part = parts
+                    .iter()
+                    .position(|p| p.id == spec.part)
+                    .ok_or_else(|| {
+                        SheetError::Invalid(format!(
+                            "an instance places unknown part `{}`",
+                            spec.part
+                        ))
+                    })?;
+                placed[part] += 1;
+                let name = spec
+                    .name
+                    .clone()
+                    .unwrap_or_else(|| format!("{}:{}", spec.part, placed[part]));
+                let frame = frame(spec, &name)?;
+                Ok(Instance { name, part, frame })
+            })
+            .collect::<Result<Vec<_>, SheetError>>()?;
+        if let Some(name) = repeated(instances.iter().map(|i| i.name.as_str())) {
+            return Err(SheetError::Invalid(format!(
+                "two instances are named `{name}`"
+            )));
+        }
+        Ok(Assembly {
+            id: self.id.clone(),
+            parts,
+            instances,
+        })
+    }
+}
+
+fn repeated<'a>(names: impl Iterator<Item = &'a str>) -> Option<&'a str> {
+    let mut seen = std::collections::BTreeSet::new();
+    names.into_iter().find(|name| !seen.insert(*name))
+}
+
+fn frame(spec: &InstanceSpec, name: &str) -> Result<Frame3, SheetError> {
+    let length = |v: [f64; 3]| v.iter().map(|c| c * c).sum::<f64>().sqrt();
+    let dot: f64 = (0..3).map(|i| spec.x[i] * spec.z[i]).sum();
+    if dot.abs() > 1e-9 * length(spec.x) * length(spec.z) {
+        return Err(SheetError::Invalid(format!(
+            "instance `{name}`: x and z are not square"
+        )));
+    }
+    Ok(Frame3::from_axis(spec.origin, spec.z, spec.x)?)
+}
+
+impl Assembly {
+    /// The parts list: each part once, with how many times it is placed.
+    pub fn bom(&self) -> Vec<BomLine> {
+        let mut lines: Vec<BomLine> = Vec::new();
+        for instance in &self.instances {
+            let part = &self.parts[instance.part].id;
+            match lines.iter_mut().find(|line| &line.part == part) {
+                Some(line) => line.quantity += 1,
+                None => lines.push(BomLine {
+                    item: lines.len() + 1,
+                    part: part.clone(),
+                    quantity: 1,
+                }),
+            }
+        }
+        lines
+    }
+
+    /// Volume, area and centre of mass of every instance together (mm),
+    /// from each part's exact mass.
+    pub fn mass(&self) -> Result<Mass, SheetError> {
+        let parts = self
+            .parts
+            .iter()
+            .map(exact_mass)
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut total = Mass {
+            volume: 0.0,
+            area: 0.0,
+            center_of_mass: [0.0; 3],
+        };
+        for instance in &self.instances {
+            let m = &parts[instance.part];
+            let f = &instance.frame;
+            let c = m.center_of_mass;
+            total.volume += m.volume;
+            total.area += m.area;
+            for i in 0..3 {
+                let placed = f.origin[i] + c[0] * f.x[i] + c[1] * f.y[i] + c[2] * f.z[i];
+                total.center_of_mass[i] += m.volume * placed;
+            }
+        }
+        total.center_of_mass = total.center_of_mass.map(|v| v / total.volume);
+        Ok(total)
+    }
+
+    /// The assembly as STEP (AP214, millimetres): each placed part folded
+    /// and written once, each instance placed. Unplaced parts are left out.
+    pub fn step(&self) -> Result<String, SheetError> {
+        let mut used: Vec<usize> = self.instances.iter().map(|i| i.part).collect();
+        used.sort_unstable();
+        used.dedup();
+        let breps = used
+            .iter()
+            .map(|&part| fold(&self.parts[part]))
+            .collect::<Result<Vec<_>, _>>()?;
+        let parts = used
+            .iter()
+            .zip(&breps)
+            .map(|(&part, brep)| StepPart {
+                name: &self.parts[part].id,
+                brep,
+            })
+            .collect::<Vec<_>>();
+        let instances = self
+            .instances
+            .iter()
+            .map(|i| StepInstance {
+                name: &i.name,
+                part: used.binary_search(&i.part).unwrap(),
+                placement: i.frame,
+            })
+            .collect::<Vec<_>>();
+        let (text, _report) =
+            export_step_assembly_in(&self.id, &parts, &instances, "millimetre", "millimetre")?;
+        Ok(text)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SCHEMA: &str = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../schema/assembly.schema.json"
+    );
+
+    fn testdata(name: &str) -> std::path::PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("src/testdata")
+            .join(name)
+    }
+
+    fn frame_with(edit: impl FnOnce(&mut serde_json::Value)) -> Result<Assembly, SheetError> {
+        let text = std::fs::read_to_string(testdata("frame.json")).unwrap();
+        let mut value: serde_json::Value = serde_json::from_str(&text).unwrap();
+        edit(&mut value);
+        let spec: AssemblySpec =
+            serde_json::from_value(value).map_err(|e| SheetError::Invalid(e.to_string()))?;
+        spec.resolve(&testdata(""))
+    }
+
+    fn invalid(result: Result<Assembly, SheetError>) -> String {
+        match result {
+            Err(SheetError::Invalid(message)) => message,
+            other => panic!("expected invalid, got {other:?}"),
+        }
+    }
+
+    /// The committed JSON Schema matches the types. Regenerate with
+    /// `UPDATE_SCHEMA=1 cargo test -p gusset-asm`.
+    #[test]
+    fn json_schema_is_current() {
+        let schema =
+            serde_json::to_string_pretty(&schemars::schema_for!(AssemblySpec)).unwrap() + "\n";
+        if std::env::var("UPDATE_SCHEMA").is_ok() {
+            std::fs::write(SCHEMA, &schema).unwrap();
+        }
+        let committed = std::fs::read_to_string(SCHEMA)
+            .unwrap_or_default()
+            .replace("\r\n", "\n");
+        assert_eq!(
+            committed, schema,
+            "schema out of date: rerun with UPDATE_SCHEMA=1"
+        );
+    }
+
+    #[test]
+    fn loads_inline_and_file_parts_and_names_instances_per_part() {
+        let assembly = load(&testdata("frame.json")).unwrap();
+        let ids: Vec<_> = assembly.parts.iter().map(|p| p.id.as_str()).collect();
+        assert_eq!(ids, ["plate", "post"]);
+        let names: Vec<_> = assembly.instances.iter().map(|i| i.name.as_str()).collect();
+        assert_eq!(names, ["plate:1", "plate:2", "upright"]);
+        let upright = &assembly.instances[2];
+        assert_eq!(upright.part, 1);
+        assert_eq!(upright.frame.origin, [30.0, 10.0, 3.0]);
+        // z along -Y and x along X stand the post's y axis up.
+        assert_eq!(upright.frame.y, [0.0, 0.0, 1.0]);
+    }
+
+    #[test]
+    fn the_parts_list_counts_each_part_once() {
+        let bom = load(&testdata("frame.json")).unwrap().bom();
+        assert_eq!(
+            bom,
+            [
+                BomLine {
+                    item: 1,
+                    part: "plate".into(),
+                    quantity: 2
+                },
+                BomLine {
+                    item: 2,
+                    part: "post".into(),
+                    quantity: 1
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn mass_adds_up_the_placed_instances() {
+        let assembly = load(&testdata("frame.json")).unwrap();
+        let plate = exact_mass(&assembly.parts[0]).unwrap();
+        let post = exact_mass(&assembly.parts[1]).unwrap();
+        let m = assembly.mass().unwrap();
+        assert!((m.volume - (2.0 * plate.volume + post.volume)).abs() < 1e-9 * m.volume);
+        // The two plates sit 200 apart on z and the post stands up between them.
+        let c = post.center_of_mass;
+        let post_centre = [30.0 + c[0], 10.0 - c[2], 3.0 + c[1]];
+        let plates_z = 2.0 * plate.center_of_mass[2] + 200.0;
+        let z = (plate.volume * plates_z + post.volume * post_centre[2]) / m.volume;
+        assert!(
+            (m.center_of_mass[2] - z).abs() < 1e-9,
+            "{:?}",
+            m.center_of_mass
+        );
+    }
+
+    #[test]
+    fn step_writes_each_part_once_and_every_instance() {
+        let step = load(&testdata("frame.json")).unwrap().step().unwrap();
+        assert_eq!(step.matches("MANIFOLD_SOLID_BREP").count(), 2);
+        assert_eq!(step.matches("NEXT_ASSEMBLY_USAGE_OCCURRENCE").count(), 3);
+        assert!(step.contains("PRODUCT('frame','frame'"));
+        assert!(step.contains("NEXT_ASSEMBLY_USAGE_OCCURRENCE('upright','upright'"));
+        assert!(step.contains("SI_UNIT(.MILLI.,.METRE.)"));
+    }
+
+    #[test]
+    fn an_unplaced_part_stays_out_of_the_step() {
+        let assembly = frame_with(|v| v["instances"].as_array_mut().unwrap().truncate(2)).unwrap();
+        let step = assembly.step().unwrap();
+        assert_eq!(step.matches("MANIFOLD_SOLID_BREP").count(), 1);
+        assert_eq!(step.matches("PRODUCT(").count(), 2);
+    }
+
+    #[test]
+    fn rejects_an_unknown_part_twin_names_and_skew_axes() {
+        assert!(
+            invalid(frame_with(|v| v["instances"][0]["part"] = "beam".into())).contains("`beam`")
+        );
+        assert!(
+            invalid(frame_with(|v| v["instances"][1]["name"] = "plate:1".into()))
+                .contains("`plate:1`")
+        );
+        assert!(invalid(frame_with(
+            |v| v["instances"][2]["x"] = serde_json::json!([1, 1, 0])
+        ))
+        .contains("not square"));
+        assert!(invalid(frame_with(|v| v["parts"][1] = v["parts"][0].clone())).contains("`plate`"));
+    }
+
+    #[test]
+    fn a_mistake_in_an_inline_part_names_the_field() {
+        let message = invalid(frame_with(|v| v["parts"][0]["thicknes"] = 3.into()));
+        assert!(message.contains("thicknes"), "{message}");
+    }
+}
