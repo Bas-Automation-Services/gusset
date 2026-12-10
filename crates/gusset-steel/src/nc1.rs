@@ -100,6 +100,19 @@ fn saw_angles([start, end]: [EndPlane; 2]) -> [f64; 4] {
 }
 
 pub fn cut_row(spec: &MemberSpec) -> Result<CutRow, SheetError> {
+    if let Some((s, turn)) = spec.rolled()? {
+        let m = crate::member::exact_mass(spec)?;
+        return Ok(CutRow {
+            id: spec.id.clone(),
+            profile: profile_name(spec),
+            length: turn.centroid_length(&s),
+            angles: [0.0; 4],
+            mass: m.volume * STEEL_DENSITY * 1e-9,
+            surface: m.area * 1e-6,
+            holes: 0,
+            notches: 0,
+        });
+    }
     let model = spec.resolved()?;
     let ends = [model.planes[0], model.planes[model.planes.len() - 1]];
     let f = frame(&model.section, ends);
@@ -188,33 +201,41 @@ fn point(face: char, x: f64, y: f64, r: f64) -> String {
 /// The member as an NC1 file (CRLF lines).
 pub fn nc1(spec: &MemberSpec, header: &NcHeader) -> Result<String, SheetError> {
     let shape = spec.shape()?;
+    if spec.rolled.is_some() {
+        // A rolled member: its stock length along the centroid line, and
+        // no contour (NC1 faces are flat).
+        let row = cut_row(spec)?;
+        let section = crate::section::section(&shape);
+        let square = [
+            EndPlane {
+                z0: 0.0,
+                g: [0.0; 2],
+            },
+            EndPlane {
+                z0: row.length,
+                g: [0.0; 2],
+            },
+        ];
+        let mut lines = st(
+            spec,
+            header,
+            &shape,
+            &section,
+            &frame(&section, square),
+            [0.0; 4],
+        );
+        lines.push("** rolled member: the length is along the centroid line; no contour".into());
+        lines.push("EN".into());
+        return Ok(lines.join(
+            "
+",
+        ) + "
+");
+    }
     let model = spec.resolved()?;
     let ends = [model.planes[0], model.planes[model.planes.len() - 1]];
     let f = frame(&model.section, ends);
-    let props = model.section.props();
-    let [tf, tw, radius] = thicknesses(&shape);
-    let quantity = header.quantity.max(1).to_string();
-    let mut lines = vec![
-        "ST".to_string(),
-        text(&header.order),
-        text(&header.drawing),
-        text(&header.phase),
-        text(&header.piece),
-        text(&header.grade),
-        text(&quantity),
-        text(&profile_name(spec)),
-        text(code(&shape)),
-        number(f.last - f.first),
-        number(f.hi[1] - f.lo[1]),
-        number(f.hi[0] - f.lo[0]),
-        number(tf),
-        number(tw),
-        number(radius),
-        number(props.area * STEEL_DENSITY * 1e-6),
-        number(props.perimeter / 1000.0),
-    ];
-    lines.extend(saw_angles(ends).map(number));
-    lines.extend(["-", "-", "-", "-"].map(text));
+    let mut lines = st(spec, header, &shape, &model.section, &f, saw_angles(ends));
     let faces: &[char] = match shape {
         Shape::I { .. } | Shape::U { .. } | Shape::RectHollow { .. } => &['v', 'o', 'u'],
         Shape::Angle { .. } => &['v', 'u'],
@@ -258,6 +279,42 @@ pub fn nc1(spec: &MemberSpec, header: &NcHeader) -> Result<String, SheetError> {
     }
     lines.push("EN".into());
     Ok(lines.join("\r\n") + "\r\n")
+}
+
+/// The ST header.
+fn st(
+    spec: &MemberSpec,
+    header: &NcHeader,
+    shape: &Shape,
+    section: &Section,
+    f: &Frame,
+    angles: [f64; 4],
+) -> Vec<String> {
+    let props = section.props();
+    let [tf, tw, radius] = thicknesses(shape);
+    let quantity = header.quantity.max(1).to_string();
+    let mut lines = vec![
+        "ST".to_string(),
+        text(&header.order),
+        text(&header.drawing),
+        text(&header.phase),
+        text(&header.piece),
+        text(&header.grade),
+        text(&quantity),
+        text(&profile_name(spec)),
+        text(code(shape)),
+        number(f.last - f.first),
+        number(f.hi[1] - f.lo[1]),
+        number(f.hi[0] - f.lo[0]),
+        number(tf),
+        number(tw),
+        number(radius),
+        number(props.area * STEEL_DENSITY * 1e-6),
+        number(props.perimeter / 1000.0),
+    ];
+    lines.extend(angles.map(number));
+    lines.extend(["-", "-", "-", "-"].map(text));
+    lines
 }
 
 /// The part's outline on a face, in (along the member, across the face).
@@ -449,5 +506,24 @@ mod tests {
         assert_eq!(row.angles, [0.0, 0.0, 45.0, 0.0]);
         // 5383 mm² at 7850 kg/m³: 42.3 kg/m; the plane cut through the axis keeps the volume.
         assert!((row.mass - 5383.0e-6 * 3.0 * 7850.0).abs() < 0.05);
+    }
+
+    #[test]
+    fn a_rolled_angle_is_cut_to_its_centroid_line() {
+        // L 100x100x10 rolled round 2000 towards -y: its centroid lies 21.78
+        // nearer the centre than its axis, so 1000 along the axis is 0.5 rad
+        // of 1978.22.
+        let angle = spec(
+            r#"{ "id": "A1", "profile": "L100x100x10", "length": 1000, "rolled": { "radius": 2000, "centre": "-y" } }"#,
+        );
+        let c = crate::section::section(&angle.shape().unwrap())
+            .props()
+            .centroid;
+        let row = cut_row(&angle).unwrap();
+        assert!((row.length - (2000.0 + c[1]) * 0.5).abs() < 1e-9);
+        let text = nc1(&angle, &header()).unwrap();
+        assert!(text.contains(&number(row.length)));
+        assert!(text.contains("** rolled member"));
+        assert!(!text.contains("AK"));
     }
 }

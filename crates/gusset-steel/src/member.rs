@@ -7,6 +7,7 @@
 
 use crate::build::{solid as build, EndPlane, Stack};
 use crate::catalog::{profile, Shape};
+use crate::curved::{Rolled, Turn};
 use crate::holes::{resolve, Hole, HoleSpec};
 use crate::prism::{as_section, Carrier, Carriers, Cutout, Region};
 use crate::section::{gauss, lowest, section, Section, P2};
@@ -39,6 +40,9 @@ pub struct MemberSpec {
     /// Copes and notches at the ends.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub notches: Vec<NotchSpec>,
+    /// Rolled along an arc: the length is then the arc's along the axis.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rolled: Option<Rolled>,
 }
 
 /// A catalog profile by name (`"IPE 200"`), or a shape of its own.
@@ -252,6 +256,30 @@ impl MemberSpec {
         Ok(out)
     }
 
+    /// A rolled member's section and turn, or None for a straight one.
+    pub(crate) fn rolled(&self) -> Result<Option<(Section, Turn)>, SheetError> {
+        let Some(rolled) = &self.rolled else {
+            return Ok(None);
+        };
+        let invalid = |m: String| SheetError::Invalid(format!("{}: {m}", self.id));
+        if !(self.length > 0.0) {
+            return Err(invalid("the length must be positive".into()));
+        }
+        if self.start_cut.is_some()
+            || self.end_cut.is_some()
+            || !self.holes.is_empty()
+            || !self.notches.is_empty()
+        {
+            return Err(SheetError::Unsupported(format!(
+                "{}: a rolled member has square ends and no holes or notches yet",
+                self.id
+            )));
+        }
+        let s = section(&self.shape()?);
+        let turn = Turn::new(rolled, self.length, &s).map_err(invalid)?;
+        Ok(Some((s, turn)))
+    }
+
     pub(crate) fn resolved(&self) -> Result<Model, SheetError> {
         let section = section(&self.shape()?);
         let invalid = |m: String| SheetError::Invalid(format!("{}: {m}", self.id));
@@ -352,6 +380,9 @@ fn clear_of_notches(
 /// Volume, surface area and centre of mass in closed form (the sides'
 /// area integrated along the outline), prism by prism.
 pub fn exact_mass(spec: &MemberSpec) -> Result<Mass, SheetError> {
+    if let Some((s, turn)) = spec.rolled()? {
+        return Ok(crate::curved::mass(&s, &turn));
+    }
     let model = spec.resolved()?;
     let (mut volume, mut first, mut area) = (0.0, [0.0; 3], 0.0);
     let areas: Vec<f64> = model
@@ -418,6 +449,9 @@ pub fn step(spec: &MemberSpec) -> Result<String, SheetError> {
 
 /// The member as one closed shell, built face by face.
 pub fn solid(spec: &MemberSpec) -> Result<BrepEnvelope, SheetError> {
+    if let Some((s, turn)) = spec.rolled()? {
+        return crate::curved::solid(&spec.id, &s, &turn);
+    }
     let model = spec.resolved()?;
     build(&spec.id, &model.stack(), &model.holes)
 }
@@ -438,6 +472,7 @@ mod tests {
             end_cut: None,
             holes: Vec::new(),
             notches: Vec::new(),
+            rolled: None,
         }
     }
 
@@ -458,25 +493,50 @@ mod tests {
             .filter(|e| e.arc.is_some())
             .map(|e| e.length())
             .sum();
-        let deflection = (0.75e-4 * sec.props().area / rounds.max(1e-9)).clamp(1e-4, 1e-2);
+        let area = sec.props().area;
+        let deflection = (0.75e-4 * area / rounds.max(1e-9)).clamp(1e-4, 1e-2);
+        // A rolled member's rounds sweep far: no finer than 1e-3, and the
+        // centre moves with the chords along the sweep by up to a few.
+        let (deflection, swept) = if spec.rolled.is_some() {
+            (deflection.max(1e-3), 8.0)
+        } else {
+            (deflection, 1.5)
+        };
+        let tol = 1e-4f64.max(deflection * rounds / area);
         let meshed = mass(&brep, deflection).unwrap_or_else(|e| panic!("{}: {e}", spec.id));
         let rel = |a: f64, b: f64| (a - b).abs() / b;
         let id = &spec.id;
         assert!(
-            rel(meshed.volume, exact.volume) < 1e-4,
+            rel(meshed.volume, exact.volume) < tol,
             "{id}: volume {} vs {}",
             meshed.volume,
             exact.volume
         );
         assert!(
-            rel(meshed.area, exact.area) < 1e-4,
+            rel(meshed.area, exact.area) < tol,
             "{id}: area {} vs {}",
             meshed.area,
             exact.area
         );
+        // A rolled member's centre lies far from where the mesh loses its
+        // bit of volume: allow that loss times the distance.
+        let far = exact
+            .center_of_mass
+            .iter()
+            .map(|c| c * c)
+            .sum::<f64>()
+            .sqrt();
+        let off = if spec.rolled.is_some() {
+            2.0 * tol * far
+        } else {
+            0.0
+        };
         for k in 0..3 {
             let (m, e) = (meshed.center_of_mass[k], exact.center_of_mass[k]);
-            assert!((m - e).abs() < 1e-3, "{id}: centre {k}: {m} vs {e}");
+            assert!(
+                (m - e).abs() < 1e-3f64.max(swept * deflection).max(off),
+                "{id}: centre {k}: {m} vs {e}"
+            );
         }
     }
 
@@ -873,5 +933,58 @@ mod tests {
             vec![serde_json::json!({ "end": "end", "length": 100, "from": "top", "depth": 300 })],
             "whole section",
         );
+    }
+
+    fn rolled(profile: &str, length: f64, radius: f64, centre: &str) -> MemberSpec {
+        let mut spec = member(profile, length);
+        spec.rolled = Some(
+            serde_json::from_value(serde_json::json!({ "radius": radius, "centre": centre }))
+                .unwrap(),
+        );
+        spec
+    }
+
+    #[test]
+    fn a_profile_of_every_category_rolled_about_either_axis() {
+        let mut seen = std::collections::BTreeSet::new();
+        for p in catalog().iter().filter(|p| seen.insert(p.category.clone())) {
+            assert_mass_agrees(&rolled(&p.id, 2000.0, 3000.0, "-y"));
+            assert_mass_agrees(&rolled(&p.id, 1500.0, 2500.0, "+x"));
+        }
+        assert_eq!(seen.len(), 16);
+    }
+
+    #[test]
+    fn a_rolled_flat_bar_is_a_ring_sector() {
+        // A 100 x 10 bar rolled on edge round a 1000 radius through its
+        // middle: a ring from 950 to 1050, its centroid at 2/3 (r2³-r1³)/(r2²-r1²) sin(θ/2)/(θ/2).
+        let spec = rolled("FL100x10", 1000.0 * PI / 2.0, 1000.0, "-x");
+        let m = exact_mass(&spec).unwrap();
+        let (r1, r2, th) = (950.0f64, 1050.0f64, PI / 2.0);
+        assert!((m.volume - 10.0 * th / 2.0 * (r2 * r2 - r1 * r1)).abs() < 1e-6 * m.volume);
+        let rc = 2.0 / 3.0 * (r2.powi(3) - r1.powi(3)) / (r2 * r2 - r1 * r1);
+        // From the centre of turning, along the bisector of the quarter.
+        let c = [-1000.0, 0.0];
+        let d = ((m.center_of_mass[0] - c[0]).powi(2) + m.center_of_mass[2].powi(2)).sqrt();
+        assert!(
+            (d - rc * (th / 2.0).sin() / (th / 2.0)).abs() < 1e-9 * rc,
+            "{d}"
+        );
+        assert_mass_agrees(&spec);
+        let text = step(&spec).unwrap();
+        assert!(!text.contains("B_SPLINE"));
+    }
+
+    #[test]
+    fn rolled_members_are_refused_too_tight_or_cut() {
+        let tight = rolled("IPE 200", 1000.0, 90.0, "-y");
+        assert!(
+            matches!(solid(&tight), Err(SheetError::Invalid(m)) if m.contains("inside the section"))
+        );
+        let mut cut = rolled("IPE 200", 1000.0, 5000.0, "-y");
+        cut.holes = vec![hole("web", [500.0, 0.0], 22.0)];
+        assert!(matches!(solid(&cut), Err(SheetError::Unsupported(_))));
+        let full = rolled("IPE 200", 40000.0, 5000.0, "-y");
+        assert!(matches!(solid(&full), Err(SheetError::Invalid(m)) if m.contains("full circle")));
     }
 }

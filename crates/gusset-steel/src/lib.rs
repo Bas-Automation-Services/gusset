@@ -3,6 +3,7 @@
 
 mod build;
 pub mod catalog;
+pub mod curved;
 pub mod holes;
 pub mod member;
 pub mod nc1;

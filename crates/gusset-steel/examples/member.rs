@@ -22,6 +22,7 @@ fn main() {
                 end_cut: None,
                 holes: Vec::new(),
                 notches: Vec::new(),
+                rolled: None,
             },
             out,
         ),
