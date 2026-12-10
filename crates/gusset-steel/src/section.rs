@@ -362,9 +362,25 @@ pub fn section(shape: &Shape) -> Section {
 }
 
 impl Section {
-    /// Area, centroid and second moments, integrated along the loops
-    /// (Green's theorem; lines exactly, arcs to rounding).
+    /// Area, centroid and second moments about the centroid.
     pub fn props(&self) -> Props {
+        let m = self.moments();
+        let area = m[0];
+        let c = [m[1] / area, m[2] / area];
+        Props {
+            area,
+            centroid: c,
+            i_x: m[4] - area * c[1] * c[1],
+            i_y: m[3] - area * c[0] * c[0],
+            i_xy: m[5] - area * c[0] * c[1],
+            perimeter: self.outer.iter().map(Edge::length).sum(),
+        }
+    }
+
+    /// ∫dA, ∫x dA, ∫y dA, ∫x² dA, ∫y² dA and ∫xy dA about the section's
+    /// own origin, integrated along the loops (Green's theorem: lines
+    /// exactly, arcs to rounding).
+    pub fn moments(&self) -> [f64; 6] {
         // ∮ x dy, ∮ x²/2 dy, -∮ y²/2 dx, ∮ x³/3 dy, -∮ y³/3 dx, ∮ x²y/2 dy
         let mut m = [0.0; 6];
         for e in self.outer.iter().chain(self.holes.iter().flatten()) {
@@ -383,22 +399,13 @@ impl Section {
                 }
             }
         }
-        let area = m[0];
-        let c = [m[1] / area, m[2] / area];
-        Props {
-            area,
-            centroid: c,
-            i_x: m[4] - area * c[1] * c[1],
-            i_y: m[3] - area * c[0] * c[0],
-            i_xy: m[5] - area * c[0] * c[1],
-            perimeter: self.outer.iter().map(Edge::length).sum(),
-        }
+        m
     }
 }
 
 /// Gauss-Legendre nodes and weights on [0, 1]: exact for a line's cubic
 /// terms, and to rounding for an arc's (at most a half turn).
-fn gauss() -> &'static [(f64, f64)] {
+pub(crate) fn gauss() -> &'static [(f64, f64)] {
     static NODES: OnceLock<Vec<(f64, f64)>> = OnceLock::new();
     NODES.get_or_init(|| {
         let n = 24;

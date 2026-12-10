@@ -2,5 +2,5 @@
 //! exact cross-sections, outlines of lines and arcs.
 
 pub mod catalog;
-pub mod section;
 pub mod member;
+pub mod section;
