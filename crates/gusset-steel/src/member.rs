@@ -1,25 +1,21 @@
 //! A member: a profile run along a length, its ends cut square, at saw
-//! angles or by any plane, as an exact solid.
+//! angles or by any plane, coped and notched, drilled, as an exact solid.
 //!
 //! The member's own frame: the section in x (across) and y (up), centred on
 //! its bounding box, and z along the member: its axis (x = y = 0) runs from 0
 //! at the start to its length at the end.
 
+use crate::build::{solid as build, EndPlane, Stack};
 use crate::catalog::{profile, Shape};
 use crate::holes::{resolve, Hole, HoleSpec};
-use crate::section::{gauss, lowest, section, Edge, Section, P2};
-use gusset_sheet::fold::{accuracy, Mass};
+use crate::prism::{as_section, Carrier, Carriers, Cutout, Region};
+use crate::section::{gauss, lowest, section, Section, P2};
+use gusset_sheet::fold::Mass;
 use gusset_sheet::SheetError;
-use opengeometry::brep::{
-    boundary, plane_boundary, projected_boundary, uv_line, BrepEnvelope, Builder, CurveGeometry,
-    Frame3, Orientation, SurfaceGeometry, Use,
-};
+use opengeometry::brep::BrepEnvelope;
 use opengeometry::exchange::export_step_in;
-use opengeometry::math::Interval;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
-use std::f64::consts::TAU;
 
 /// The steepest end cut, in degrees from square.
 const STEEPEST: f64 = 89.0;
@@ -40,6 +36,9 @@ pub struct MemberSpec {
     pub end_cut: Option<Cut>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub holes: Vec<HoleSpec>,
+    /// Copes and notches at the ends.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notches: Vec<NotchSpec>,
 }
 
 /// A catalog profile by name (`"IPE 200"`), or a shape of its own.
@@ -79,34 +78,59 @@ pub struct SawAngles {
     pub flange: f64,
 }
 
-/// An end plane as z = z0 + g · (x, y).
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct EndPlane {
-    z0: f64,
-    g: P2,
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum MemberEnd {
+    Start,
+    End,
 }
 
-impl EndPlane {
-    fn z(&self, p: P2) -> f64 {
-        self.z0 + self.g[0] * p[0] + self.g[1] * p[1]
-    }
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SectionSide {
+    Top,
+    Bottom,
+    Left,
+    Right,
+}
 
-    /// The tangent of its angle from square.
-    fn slope(&self) -> f64 {
-        self.g[0].hypot(self.g[1])
-    }
+/// A cope or notch: a rectangle of the section taken out at an end, for
+/// `length` along the member's axis from that end. Its corners are sharp.
+/// Give `from` and `depth` (a cope: everything within depth of that side of
+/// the section) or `corners` (any rectangle, two opposite corners in the
+/// section's x and y).
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NotchSpec {
+    pub end: MemberEnd,
+    pub length: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<SectionSide>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub depth: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub corners: Option<[[f64; 2]; 2]>,
+}
 
-    /// The plane's frame, its normal out of the member at the start
-    /// (`out = -1`) or the end (`out = 1`).
-    fn frame(&self, out: f64) -> Frame3 {
-        let k = (1.0 + self.slope().powi(2)).sqrt();
-        let n = [-out * self.g[0] / k, -out * self.g[1] / k, out / k];
-        let x = unit([1.0 - n[0] * n[0], -n[0] * n[1], -n[0] * n[2]]);
-        Frame3 {
-            origin: [0.0, 0.0, self.z0],
-            x,
-            y: cross(n, x),
-            z: n,
+/// A member resolved: its section and cutouts, the planes between its
+/// prisms (the end planes first and last), each prism's region and the holes.
+struct Model {
+    section: Section,
+    cuts: Vec<Cutout>,
+    planes: Vec<EndPlane>,
+    regions: Vec<Region>,
+    holes: Vec<Hole>,
+}
+
+impl Model {
+    fn stack(&self) -> Stack<'_> {
+        Stack {
+            carriers: Carriers {
+                section: &self.section,
+                cuts: &self.cuts,
+            },
+            planes: self.planes.clone(),
+            regions: self.regions.clone(),
         }
     }
 }
@@ -121,13 +145,11 @@ impl MemberSpec {
         }
     }
 
-    /// The section, both end planes and the holes, or why they make no member.
-    fn resolved(&self) -> Result<(Section, [EndPlane; 2], Vec<Hole>), SheetError> {
-        let invalid = |m: String| Err(SheetError::Invalid(format!("{}: {m}", self.id)));
+    /// The two end planes, or why they make no member of this section.
+    fn ends(&self, s: &Section) -> Result<[EndPlane; 2], String> {
         if !(self.length > 0.0) {
-            return invalid("the length must be positive".into());
+            return Err("the length must be positive".into());
         }
-        let s = section(&self.shape()?);
         let mut planes = [EndPlane {
             z0: 0.0,
             g: [0.0; 2],
@@ -150,7 +172,7 @@ impl MemberSpec {
                 Some(Cut::Plane(p)) => {
                     let n = p.normal;
                     if !(n[2].abs() > 1e-12 * n[0].hypot(n[1])) {
-                        return invalid(format!("the {name} cut runs along the member"));
+                        return Err(format!("the {name} cut runs along the member"));
                     }
                     EndPlane {
                         z0: (n[0] * p.point[0] + n[1] * p.point[1]) / n[2] + p.point[2],
@@ -159,7 +181,7 @@ impl MemberSpec {
                 }
             };
             if !(planes[k].slope() <= STEEPEST.to_radians().tan()) {
-                return invalid(format!(
+                return Err(format!(
                     "the {name} cut leans more than {STEEPEST} degrees from square"
                 ));
             }
@@ -169,55 +191,208 @@ impl MemberSpec {
         let [start, end] = planes;
         let d = [end.g[0] - start.g[0], end.g[1] - start.g[1]];
         if !(end.z0 - start.z0 + lowest(&s.outer, d) > 1e-6) {
-            return invalid("the end cuts meet inside the member".into());
+            return Err("the end cuts meet inside the member".into());
+        }
+        Ok(planes)
+    }
+
+    /// The rectangle each notch takes out, and where its prism starts.
+    fn cutouts(
+        &self,
+        s: &Section,
+        [start, end]: [EndPlane; 2],
+    ) -> Result<Vec<(Cutout, MemberEnd, f64)>, String> {
+        let reach = s
+            .outer
+            .iter()
+            .map(|e| e.from[0].hypot(e.from[1]) + e.radius().unwrap_or(0.0))
+            .fold(0.0, f64::max);
+        let big = 2.0 * reach + 1.0;
+        let [x0, y0] = [lowest(&s.outer, [1.0, 0.0]), lowest(&s.outer, [0.0, 1.0])];
+        let [x1, y1] = [
+            -lowest(&s.outer, [-1.0, 0.0]),
+            -lowest(&s.outer, [0.0, -1.0]),
+        ];
+        let mut out = Vec::new();
+        for (k, n) in self.notches.iter().enumerate() {
+            let fail = |m: &str| Err(format!("notch {k}: {m}"));
+            if !(n.length > 0.0) {
+                return fail("the length must be positive");
+            }
+            let cut = match (n.from, n.depth, n.corners) {
+                (Some(side), Some(d), None) if d > 0.0 => {
+                    let (lo, hi) = match side {
+                        SectionSide::Top => ([-big, y1 - d], [big, big]),
+                        SectionSide::Bottom => ([-big, -big], [big, y0 + d]),
+                        SectionSide::Left => ([-big, -big], [x0 + d, big]),
+                        SectionSide::Right => ([x1 - d, -big], [big, big]),
+                    };
+                    Cutout { lo, hi }
+                }
+                (None, None, Some([a, b])) => Cutout {
+                    lo: [a[0].min(b[0]), a[1].min(b[1])],
+                    hi: [a[0].max(b[0]), a[1].max(b[1])],
+                },
+                _ => return fail("give from and a positive depth, or corners"),
+            };
+            let z = match n.end {
+                MemberEnd::Start => n.length,
+                MemberEnd::End => self.length - n.length,
+            };
+            // Its prism starts on a plane across the member clear of both ends.
+            let beyond_start = z - (start.z0 - lowest(&s.outer, [-start.g[0], -start.g[1]]));
+            let before_end = end.z0 + lowest(&s.outer, end.g) - z;
+            if !(beyond_start > 1e-6 && before_end > 1e-6) {
+                return fail("it reaches past the other end, or ends within an end cut");
+            }
+            out.push((cut, n.end, z));
+        }
+        Ok(out)
+    }
+
+    fn resolved(&self) -> Result<Model, SheetError> {
+        let section = section(&self.shape()?);
+        let invalid = |m: String| SheetError::Invalid(format!("{}: {m}", self.id));
+        let ends = self.ends(&section).map_err(invalid)?;
+        let notched = self.cutouts(&section, ends).map_err(invalid)?;
+        let mut steps: Vec<(f64, MemberEnd)> = notched.iter().map(|&(_, e, z)| (z, e)).collect();
+        steps.sort_by(|a, b| a.0.total_cmp(&b.0));
+        steps.dedup_by(|a, b| (a.0 - b.0).abs() < 1e-9 && a.1 == b.1);
+        if steps.windows(2).any(|w| (w[0].0 - w[1].0).abs() < 1e-6) {
+            return Err(invalid(
+                "notches at both ends begin at the same place".into(),
+            ));
+        }
+        let mut planes = vec![ends[0]];
+        planes.extend(steps.iter().map(|&(z, _)| EndPlane { z0: z, g: [0.0; 2] }));
+        planes.push(ends[1]);
+        let cuts: Vec<Cutout> = notched.iter().map(|&(c, ..)| c).collect();
+        let carriers = Carriers {
+            section: &section,
+            cuts: &cuts,
+        };
+        let mut regions = Vec::new();
+        for w in planes.windows(2) {
+            let mid = (w[0].z0 + w[1].z0) / 2.0;
+            let active: Vec<usize> = notched
+                .iter()
+                .enumerate()
+                .filter(|(_, &(_, e, z))| match e {
+                    MemberEnd::Start => mid < z,
+                    MemberEnd::End => mid > z,
+                })
+                .map(|(n, _)| n)
+                .collect();
+            regions.push(
+                carriers
+                    .without(&active)
+                    .map_err(|m| invalid(format!("notches: {m}")))?,
+            );
         }
         let holes = resolve(
             &self.holes,
-            &s,
-            |p| [start.z(p), end.z(p)],
-            [start.g, end.g],
+            &section,
+            |p| [ends[0].z(p), ends[1].z(p)],
+            [ends[0].g, ends[1].g],
         )
-        .map_err(|m| SheetError::Invalid(format!("{}: {m}", self.id)))?;
-        Ok((s, planes, holes))
+        .map_err(invalid)?;
+        for h in &holes {
+            clear_of_notches(h, &carriers, &planes, &regions).map_err(invalid)?;
+        }
+        Ok(Model {
+            section,
+            cuts,
+            planes,
+            regions,
+            holes,
+        })
     }
 }
 
-/// Volume, surface area and centre of mass in closed form (the sides'
-/// area integrated along the outline).
-pub fn exact_mass(spec: &MemberSpec) -> Result<Mass, SheetError> {
-    let (s, [start, end], holes) = spec.resolved()?;
-    let [a, sx, sy, xx, yy, xy] = s.moments();
-    // ∫ g · p dA and ∫ (g · p)² dA
-    let lin = |g: P2| g[0] * sx + g[1] * sy;
-    let quad = |g: P2| g[0] * g[0] * xx + 2.0 * g[0] * g[1] * xy + g[1] * g[1] * yy;
-    let (h0, d) = (
-        end.z0 - start.z0,
-        [end.g[0] - start.g[0], end.g[1] - start.g[1]],
-    );
-    let mut volume = h0 * a + lin(d);
-    let squared = |p: EndPlane| p.z0 * p.z0 * a + 2.0 * p.z0 * lin(p.g) + quad(p.g);
-    let mut first = [
-        h0 * sx + d[0] * xx + d[1] * xy,
-        h0 * sy + d[0] * xy + d[1] * yy,
-        (squared(end) - squared(start)) / 2.0,
-    ];
-    let caps = a * ((1.0 + start.slope().powi(2)).sqrt() + (1.0 + end.slope().powi(2)).sqrt());
-    let sides: f64 = s
-        .outer
-        .iter()
-        .chain(s.holes.iter().flatten())
-        .map(|e| {
-            gauss()
+/// Whether a hole's walls are whole in every prism it reaches.
+fn clear_of_notches(
+    h: &Hole,
+    carriers: &Carriers,
+    planes: &[EndPlane],
+    regions: &[Region],
+) -> Result<(), String> {
+    let (lo, hi) = h.extent();
+    for c in [h.entry, h.exit] {
+        let carrier = Carrier::Side(c.edge.0, c.edge.1);
+        let band = [lo[0], hi[0]].map(|q| {
+            let s = c.g[0] * q;
+            let p = [
+                c.at[0] + q * h.lateral[0] + s * h.d[0],
+                c.at[1] + q * h.lateral[1] + s * h.d[1],
+            ];
+            carriers.param_of(carrier, p)
+        });
+        let (ua, ub) = (band[0].min(band[1]), band[0].max(band[1]));
+        for (i, region) in regions.iter().enumerate() {
+            let (z0, z1) = (planes[i].z(c.at), planes[i + 1].z(c.at));
+            if z1 <= h.z + lo[1] || z0 >= h.z + hi[1] {
+                continue;
+            }
+            let whole = region
                 .iter()
-                .map(|&(t, w)| {
-                    let (p, dp) = e.at(t);
-                    w * (end.z(p) - start.z(p)) * dp[0].hypot(dp[1])
-                })
-                .sum::<f64>()
-        })
-        .sum();
-    let mut area = caps + sides;
-    for h in &holes {
+                .flatten()
+                .any(|p| p.carrier == carrier && p.u[0] <= ua + 1e-9 && p.u[1] >= ub - 1e-9);
+            if !whole {
+                return Err(format!("a hole at {:.1} along runs into a notch", h.z));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Volume, surface area and centre of mass in closed form (the sides'
+/// area integrated along the outline), prism by prism.
+pub fn exact_mass(spec: &MemberSpec) -> Result<Mass, SheetError> {
+    let model = spec.resolved()?;
+    let (mut volume, mut first, mut area) = (0.0, [0.0; 3], 0.0);
+    let areas: Vec<f64> = model
+        .regions
+        .iter()
+        .map(|r| as_section(r).moments()[0])
+        .collect();
+    for (i, region) in model.regions.iter().enumerate() {
+        let s = as_section(region);
+        let (lower, upper) = (model.planes[i], model.planes[i + 1]);
+        let [a, sx, sy, xx, yy, xy] = s.moments();
+        // ∫ g · p dA and ∫ (g · p)² dA
+        let lin = |g: P2| g[0] * sx + g[1] * sy;
+        let quad = |g: P2| g[0] * g[0] * xx + 2.0 * g[0] * g[1] * xy + g[1] * g[1] * yy;
+        let (h0, d) = (
+            upper.z0 - lower.z0,
+            [upper.g[0] - lower.g[0], upper.g[1] - lower.g[1]],
+        );
+        volume += h0 * a + lin(d);
+        let squared = |p: EndPlane| p.z0 * p.z0 * a + 2.0 * p.z0 * lin(p.g) + quad(p.g);
+        first[0] += h0 * sx + d[0] * xx + d[1] * xy;
+        first[1] += h0 * sy + d[0] * xy + d[1] * yy;
+        first[2] += (squared(upper) - squared(lower)) / 2.0;
+        area += s
+            .outer
+            .iter()
+            .chain(s.holes.iter().flatten())
+            .map(|e| {
+                gauss()
+                    .iter()
+                    .map(|&(t, w)| {
+                        let (p, dp) = e.at(t);
+                        w * (upper.z(p) - lower.z(p)) * dp[0].hypot(dp[1])
+                    })
+                    .sum::<f64>()
+            })
+            .sum::<f64>();
+        if i > 0 {
+            area += (areas[i] - areas[i - 1]).abs();
+        }
+    }
+    let n = model.regions.len();
+    let lean = |p: EndPlane| (1.0 + p.slope().powi(2)).sqrt();
+    area += areas[0] * lean(model.planes[0]) + areas[n - 1] * lean(model.planes[n]);
+    for h in &model.holes {
         let (v, m) = h.moments();
         volume -= v;
         for i in 0..3 {
@@ -237,478 +412,10 @@ pub fn step(spec: &MemberSpec) -> Result<String, SheetError> {
     Ok(text)
 }
 
-/// The member as one closed shell: a side face per outline edge (a plane
-/// for a line, a cylinder for an arc) and a plane at each end. A cut across
-/// a cylinder at an angle is an ellipse.
+/// The member as one closed shell, built face by face.
 pub fn solid(spec: &MemberSpec) -> Result<BrepEnvelope, SheetError> {
-    let (s, planes, holes) = spec.resolved()?;
-    let mut b = Builder::new(spec.id.clone(), accuracy())?;
-    let pierced = drill(&mut b, &holes)?;
-    // Enough to hold the section: the farthest any edge reaches from the axis.
-    let reach = s
-        .outer
-        .iter()
-        .map(|e| e.from[0].hypot(e.from[1]) + e.radius().unwrap_or(0.0))
-        .fold(0.0, f64::max);
-    let z_range = [
-        planes[0].z0 - planes[0].slope() * reach,
-        planes[1].z0 + planes[1].slope() * reach,
-    ];
-    let mut caps: Vec<[Vec<Use>; 2]> = Vec::new();
-    for (k, edges) in std::iter::once(&s.outer).chain(&s.holes).enumerate() {
-        let n = edges.len();
-        let v: Vec<[u32; 2]> = edges
-            .iter()
-            .map(|e| planes.map(|pl| b.vertex([e.from[0], e.from[1], pl.z(e.from)])))
-            .collect();
-        let along: Vec<u32> = edges
-            .iter()
-            .map(|e| {
-                let line = CurveGeometry::Line {
-                    origin: [e.from[0], e.from[1], planes[0].z(e.from)],
-                    direction: [0.0, 0.0, 1.0],
-                };
-                Ok(b.edge(
-                    line,
-                    span(0.0, planes[1].z(e.from) - planes[0].z(e.from))?,
-                    false,
-                ))
-            })
-            .collect::<Result<_, SheetError>>()?;
-        // Each outline edge at both ends: (edge, from, to, sense).
-        let mut rims: [Vec<(u32, u32, u32, Orientation)>; 2] = [Vec::new(), Vec::new()];
-        for (j, e) in edges.iter().enumerate() {
-            let next = (j + 1) % n;
-            let (from, to) = (v[j], v[next]);
-            let key = format!("side.{k}.{j}");
-            match (e.arc, e.radius(), e.angles()) {
-                (Some(arc), Some(r), Some((start, sweep))) => {
-                    // Angles from 0 up, so the cylinder's chart holds them.
-                    let start = if start.min(start + sweep) < 0.0 {
-                        start + TAU
-                    } else {
-                        start
-                    };
-                    let (lo, hi) = (start.min(start + sweep), start.max(start + sweep));
-                    let c = arc.center;
-                    let cylinder = SurfaceGeometry::Cylinder {
-                        frame: Frame3 {
-                            origin: [c[0], c[1], 0.0],
-                            x: [1.0, 0.0, 0.0],
-                            y: [0.0, 1.0, 0.0],
-                            z: [0.0, 0.0, 1.0],
-                        },
-                        radius: r,
-                    };
-                    let sense = if sweep > 0.0 {
-                        Orientation::Forward
-                    } else {
-                        Orientation::Reverse
-                    };
-                    let at_angle = |t: f64| [c[0] + r * t.cos(), c[1] + r * t.sin()];
-                    let mut rim = [0; 2];
-                    let mut pcurves = Vec::new();
-                    for end in 0..2 {
-                        let pl = planes[end];
-                        let (from, to) = (from[end], to[end]);
-                        let (from, to, edge_sense) = if end == 0 {
-                            (from, to, sense)
-                        } else {
-                            (to, from, flip(sense))
-                        };
-                        let (curve, phi) = cylinder_cut(
-                            [c[0], c[1], 0.0],
-                            [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
-                            r,
-                            pl.z(c),
-                            pl.g,
-                        );
-                        rim[end] = b.edge(curve, span(lo - phi, hi - phi)?, false);
-                        pcurves.push(if pl.slope() < 1e-12 {
-                            boundary(
-                                rim[end],
-                                from,
-                                to,
-                                edge_sense,
-                                uv_line([0.0, pl.z0], [1.0, 0.0]),
-                            )
-                        } else {
-                            let hint = [lo, pl.z(at_angle(lo))];
-                            projected_boundary(
-                                &b,
-                                &cylinder,
-                                rim[end],
-                                from,
-                                to,
-                                edge_sense,
-                                Some(hint),
-                            )?
-                        });
-                        rims[end].push((rim[end], v[j][end], v[next][end], sense));
-                    }
-                    let [bottom, top] = [pcurves.remove(0), pcurves.remove(0)];
-                    let uses = vec![
-                        bottom,
-                        boundary(
-                            along[next],
-                            to[0],
-                            to[1],
-                            Orientation::Forward,
-                            uv_line([start + sweep, planes[0].z(e.to)], [0.0, 1.0]),
-                        ),
-                        top,
-                        boundary(
-                            along[j],
-                            from[1],
-                            from[0],
-                            Orientation::Reverse,
-                            uv_line([start, planes[0].z(e.from)], [0.0, 1.0]),
-                        ),
-                    ];
-                    let face = b.face(&key, cylinder, [[lo, hi], z_range], uses)?;
-                    if !arc.ccw {
-                        b.set_face_sense(face, Orientation::Reverse)?;
-                    }
-                }
-                _ => {
-                    let d = [e.to[0] - e.from[0], e.to[1] - e.from[1]];
-                    let len = d[0].hypot(d[1]);
-                    let x = [d[0] / len, d[1] / len, 0.0];
-                    let frame = Frame3 {
-                        origin: [e.from[0], e.from[1], 0.0],
-                        x,
-                        y: [0.0, 0.0, 1.0],
-                        z: [x[1], -x[0], 0.0],
-                    };
-                    let mut rim = [0; 2];
-                    for end in 0..2 {
-                        let pl = planes[end];
-                        let rise = pl.z(e.to) - pl.z(e.from);
-                        let line = CurveGeometry::Line {
-                            origin: [e.from[0], e.from[1], pl.z(e.from)],
-                            direction: unit([d[0], d[1], rise]),
-                        };
-                        rim[end] = b.edge(line, span(0.0, len.hypot(rise))?, false);
-                        rims[end].push((rim[end], from[end], to[end], Orientation::Forward));
-                    }
-                    let uses = vec![
-                        plane_boundary(&b, frame, rim[0], from[0], to[0], Orientation::Forward)?,
-                        plane_boundary(&b, frame, along[next], to[0], to[1], Orientation::Forward)?,
-                        plane_boundary(&b, frame, rim[1], to[1], from[1], Orientation::Reverse)?,
-                        plane_boundary(
-                            &b,
-                            frame,
-                            along[j],
-                            from[1],
-                            from[0],
-                            Orientation::Reverse,
-                        )?,
-                    ];
-                    let holes = pierced
-                        .get(&(k, j))
-                        .into_iter()
-                        .flatten()
-                        .map(|ring| {
-                            ring.iter()
-                                .map(|&(e, from, to, sense)| {
-                                    plane_boundary(&b, frame, e, from, to, sense)
-                                })
-                                .collect::<Result<Vec<_>, _>>()
-                        })
-                        .collect::<Result<Vec<_>, _>>()?;
-                    b.face_with_holes(
-                        &key,
-                        SurfaceGeometry::Plane { frame },
-                        [[0.0, len], z_range],
-                        uses,
-                        holes,
-                    )?;
-                }
-            }
-        }
-        // The start seen from outside, so its loops run backwards.
-        let (start, end) = (planes[0].frame(-1.0), planes[1].frame(1.0));
-        let start_uses = rims[0]
-            .iter()
-            .rev()
-            .map(|&(e, from, to, sense)| plane_boundary(&b, start, e, to, from, flip(sense)))
-            .collect::<Result<_, _>>()?;
-        let end_uses = rims[1]
-            .iter()
-            .map(|&(e, from, to, sense)| plane_boundary(&b, end, e, from, to, sense))
-            .collect::<Result<_, _>>()?;
-        caps.push([start_uses, end_uses]);
-    }
-    let mut caps = caps.into_iter();
-    let [start_outer, end_outer] = caps.next().expect("an outer loop");
-    let (start_holes, end_holes): (Vec<_>, Vec<_>) = caps.map(|[s, e]| (s, e)).unzip();
-    for (key, out, outer, holes) in [
-        ("start", -1.0, start_outer, start_holes),
-        ("end", 1.0, end_outer, end_holes),
-    ] {
-        let pl = planes[usize::from(out > 0.0)];
-        let size = 2.0 * reach * (1.0 + pl.slope().powi(2)).sqrt();
-        let frame = pl.frame(out);
-        b.face_with_holes(
-            key,
-            SurfaceGeometry::Plane { frame },
-            [[-size, size]; 2],
-            outer,
-            holes,
-        )?;
-    }
-    Ok(b.finish_solid()?)
-}
-
-/// Each hole's wall (a cylinder per round of its outline, a plane per
-/// straight), and the rings it leaves in the flat sides it goes through, by
-/// outline edge (loop, index).
-type Ring = Vec<(u32, u32, u32, Orientation)>;
-
-fn drill(
-    b: &mut Builder,
-    holes: &[Hole],
-) -> Result<HashMap<(usize, usize), Vec<Ring>>, SheetError> {
-    let mut pierced: HashMap<(usize, usize), Vec<Ring>> = HashMap::new();
-    for (n, h) in holes.iter().enumerate() {
-        let fp = &h.footprint;
-        let m = fp.len();
-        let axes = [
-            [h.lateral[0], h.lateral[1], 0.0],
-            [0.0, 0.0, 1.0],
-            [h.d[0], h.d[1], 0.0],
-        ];
-        let walls = [h.entry, h.exit];
-        let v: Vec<[u32; 2]> = fp
-            .iter()
-            .map(|e| walls.map(|c| b.vertex(h.point(e.from, c.s(e.from)))))
-            .collect();
-        let along: Vec<u32> = fp
-            .iter()
-            .map(|e| {
-                let line = CurveGeometry::Line {
-                    origin: h.point(e.from, h.entry.s(e.from)),
-                    direction: axes[2],
-                };
-                Ok(b.edge(
-                    line,
-                    span(0.0, h.exit.s(e.from) - h.entry.s(e.from))?,
-                    false,
-                ))
-            })
-            .collect::<Result<_, SheetError>>()?;
-        let mut rings: [Ring; 2] = [Vec::new(), Vec::new()];
-        let s_range = [
-            h.entry.s0 - 2.0 * reach_of(fp) * h.entry.g[0].abs(),
-            h.exit.s0 + 2.0 * reach_of(fp) * h.exit.g[0].abs(),
-        ];
-        for (j, e) in fp.iter().enumerate() {
-            let next = (j + 1) % m;
-            let key = format!("hole.{n}.{j}");
-            match (e.arc, e.radius(), e.angles()) {
-                (Some(arc), Some(r), Some((start, sweep))) => {
-                    let start = if start.min(start + sweep) < 0.0 {
-                        start + TAU
-                    } else {
-                        start
-                    };
-                    let (lo, hi) = (start.min(start + sweep), start.max(start + sweep));
-                    let o = h.point(arc.center, 0.0);
-                    let cylinder = SurfaceGeometry::Cylinder {
-                        frame: Frame3 {
-                            origin: o,
-                            x: axes[0],
-                            y: axes[1],
-                            z: axes[2],
-                        },
-                        radius: r,
-                    };
-                    let sense = if sweep > 0.0 {
-                        Orientation::Forward
-                    } else {
-                        Orientation::Reverse
-                    };
-                    let at_angle =
-                        |t: f64| [arc.center[0] + r * t.cos(), arc.center[1] + r * t.sin()];
-                    let mut uses = Vec::new();
-                    for (w, c) in walls.iter().enumerate() {
-                        let (curve, phi) = cylinder_cut(o, axes, r, c.s(arc.center), c.g);
-                        let edge = b.edge(curve, span(lo - phi, hi - phi)?, false);
-                        rings[w].push((edge, v[j][w], v[next][w], sense));
-                        let (from, to, s) = if w == 0 {
-                            (v[j][0], v[next][0], sense)
-                        } else {
-                            (v[next][1], v[j][1], flip(sense))
-                        };
-                        uses.push(if c.g == [0.0, 0.0] {
-                            boundary(edge, from, to, s, uv_line([0.0, c.s0], [1.0, 0.0]))
-                        } else {
-                            projected_boundary(
-                                b,
-                                &cylinder,
-                                edge,
-                                from,
-                                to,
-                                s,
-                                Some([lo, c.s(at_angle(lo))]),
-                            )?
-                        });
-                    }
-                    let [bottom, top] = [uses.remove(0), uses.remove(0)];
-                    let uses = vec![
-                        bottom,
-                        boundary(
-                            along[next],
-                            v[next][0],
-                            v[next][1],
-                            Orientation::Forward,
-                            uv_line([start + sweep, h.entry.s(e.to)], [0.0, 1.0]),
-                        ),
-                        top,
-                        boundary(
-                            along[j],
-                            v[j][1],
-                            v[j][0],
-                            Orientation::Reverse,
-                            uv_line([start, h.entry.s(e.from)], [0.0, 1.0]),
-                        ),
-                    ];
-                    let face = b.face(&key, cylinder, [[lo, hi], s_range], uses)?;
-                    if arc.ccw {
-                        b.set_face_sense(face, Orientation::Reverse)?;
-                    }
-                }
-                _ => {
-                    let t = [e.to[0] - e.from[0], e.to[1] - e.from[1]];
-                    let len = t[0].hypot(t[1]);
-                    // q across the hole in 3D.
-                    let across =
-                        |q: P2| unit([0, 1, 2].map(|i| q[0] * axes[0][i] + q[1] * axes[1][i]));
-                    // Its normal into the hole: left of its counter-clockwise outline.
-                    let (x, n) = (across(t), across([-t[1], t[0]]));
-                    let frame = Frame3 {
-                        origin: h.point(e.from, 0.0),
-                        x,
-                        y: cross(n, x),
-                        z: n,
-                    };
-                    for (w, c) in walls.iter().enumerate() {
-                        let (p, q) = (h.point(e.from, c.s(e.from)), h.point(e.to, c.s(e.to)));
-                        let dir = [q[0] - p[0], q[1] - p[1], q[2] - p[2]];
-                        let line = CurveGeometry::Line {
-                            origin: p,
-                            direction: unit(dir),
-                        };
-                        let length = (dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]).sqrt();
-                        let edge = b.edge(line, span(0.0, length)?, false);
-                        rings[w].push((edge, v[j][w], v[next][w], Orientation::Forward));
-                    }
-                    let [(bottom, ..), (top, ..)] =
-                        [rings[0][rings[0].len() - 1], rings[1][rings[1].len() - 1]];
-                    let uses = vec![
-                        plane_boundary(
-                            b,
-                            frame,
-                            bottom,
-                            v[j][0],
-                            v[next][0],
-                            Orientation::Forward,
-                        )?,
-                        plane_boundary(
-                            b,
-                            frame,
-                            along[next],
-                            v[next][0],
-                            v[next][1],
-                            Orientation::Forward,
-                        )?,
-                        plane_boundary(b, frame, top, v[next][1], v[j][1], Orientation::Reverse)?,
-                        plane_boundary(b, frame, along[j], v[j][1], v[j][0], Orientation::Reverse)?,
-                    ];
-                    let size = 2.0 * (len + s_range[1] - s_range[0]);
-                    b.face(
-                        &key,
-                        SurfaceGeometry::Plane { frame },
-                        [[-size, size]; 2],
-                        uses,
-                    )?;
-                }
-            }
-        }
-        let [entry, exit] = rings;
-        pierced.entry(h.entry.edge).or_default().push(entry);
-        pierced.entry(h.exit.edge).or_default().push(exit);
-    }
-    Ok(pierced)
-}
-
-/// The farthest a loop reaches from its origin.
-fn reach_of(edges: &[Edge]) -> f64 {
-    edges
-        .iter()
-        .map(|e| e.from[0].hypot(e.from[1]) + e.radius().unwrap_or(0.0))
-        .fold(0.0, f64::max)
-}
-
-/// Where a plane cuts a cylinder (its axis through `o` along `axes[2]`,
-/// `axes[0]` and `axes[1]` across it): the axis position is s0 + r g ·
-/// (cos θ, sin θ) round it. A circle when the plane is square to the axis,
-/// else an ellipse whose parameter is θ - φ, which is returned.
-fn cylinder_cut(o: [f64; 3], axes: [[f64; 3]; 3], r: f64, s0: f64, g: P2) -> (CurveGeometry, f64) {
-    let [u1, u2, a] = axes;
-    let c = [0, 1, 2].map(|i| o[i] + s0 * a[i]);
-    let k = g[0].hypot(g[1]);
-    if k < 1e-12 {
-        let frame = Frame3 {
-            origin: c,
-            x: u1,
-            y: u2,
-            z: a,
-        };
-        return (CurveGeometry::Circle { frame, radius: r }, 0.0);
-    }
-    let phi = g[1].atan2(g[0]);
-    let (sn, cs) = phi.sin_cos();
-    let x = unit([0, 1, 2].map(|i| cs * u1[i] + sn * u2[i] + k * a[i]));
-    let y = [0, 1, 2].map(|i| -sn * u1[i] + cs * u2[i]);
-    let frame = Frame3 {
-        origin: c,
-        x,
-        y,
-        z: cross(x, y),
-    };
-    (
-        CurveGeometry::Ellipse {
-            frame,
-            major_radius: r * (1.0 + k * k).sqrt(),
-            minor_radius: r,
-        },
-        phi,
-    )
-}
-
-fn span(lo: f64, hi: f64) -> Result<Interval, SheetError> {
-    Interval::new(lo, hi).map_err(|e| SheetError::Kernel(e.to_string()))
-}
-
-fn flip(o: Orientation) -> Orientation {
-    match o {
-        Orientation::Forward => Orientation::Reverse,
-        Orientation::Reverse => Orientation::Forward,
-    }
-}
-
-fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
-}
-
-fn unit(a: [f64; 3]) -> [f64; 3] {
-    let n = (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt();
-    a.map(|v| v / n)
+    let model = spec.resolved()?;
+    build(&spec.id, &model.stack(), &model.holes)
 }
 
 #[cfg(test)]
@@ -726,6 +433,7 @@ mod tests {
             start_cut: None,
             end_cut: None,
             holes: Vec::new(),
+            notches: Vec::new(),
         }
     }
 
@@ -737,8 +445,17 @@ mod tests {
     fn assert_mass_agrees(spec: &MemberSpec) {
         let brep = solid(spec).unwrap_or_else(|e| panic!("{}: {e}", spec.id));
         let exact = exact_mass(spec).unwrap();
-        // Fine enough that the chord error stays under 1e-4 on a 10 mm bar.
-        let meshed = mass(&brep, 2e-4).unwrap_or_else(|e| panic!("{}: {e}", spec.id));
+        // A chord at deflection d loses about 2/3 d per length of round:
+        // keep that under 1e-4 of the section.
+        let sec = section(&spec.shape().unwrap());
+        let rounds: f64 = std::iter::once(&sec.outer)
+            .chain(&sec.holes)
+            .flatten()
+            .filter(|e| e.arc.is_some())
+            .map(|e| e.length())
+            .sum();
+        let deflection = (0.75e-4 * sec.props().area / rounds.max(1e-9)).clamp(1e-4, 1e-2);
+        let meshed = mass(&brep, deflection).unwrap_or_else(|e| panic!("{}: {e}", spec.id));
         let rel = |a: f64, b: f64| (a - b).abs() / b;
         let id = &spec.id;
         assert!(
@@ -799,10 +516,10 @@ mod tests {
     fn a_positive_angle_makes_the_member_longer_towards_plus() {
         let mut spec = member("IPE 200", 1000.0);
         spec.end_cut = angles(10.0, 0.0);
-        let (_, [_, end], _) = spec.resolved().unwrap();
+        let [_, end] = spec.ends(&section(&spec.shape().unwrap())).unwrap();
         assert!(end.z([0.0, 100.0]) > 1000.0 && end.z([50.0, 0.0]) == 1000.0);
         spec.start_cut = angles(0.0, 10.0);
-        let (_, [start, _], _) = spec.resolved().unwrap();
+        let [start, _] = spec.ends(&section(&spec.shape().unwrap())).unwrap();
         assert!(start.z([50.0, 0.0]) < 0.0);
     }
 
@@ -1033,6 +750,124 @@ mod tests {
         past.holes = vec![slot("web", [500.0, 0.0], 22.0, [0.0, 150.0])];
         assert!(
             matches!(solid(&past), Err(SheetError::Invalid(m)) if m.contains("runs off its wall"))
+        );
+    }
+
+    fn notch(json: serde_json::Value) -> NotchSpec {
+        serde_json::from_value(json).unwrap()
+    }
+
+    #[test]
+    fn a_cope_into_the_web_takes_the_section_above_it() {
+        let mut spec = member("IPE 200", 1000.0);
+        spec.notches = vec![notch(
+            serde_json::json!({ "end": "end", "length": 120, "from": "top", "depth": 30 }),
+        )];
+        assert_mass_agrees(&spec);
+        // Above y = 70: the flange, the fillets and the web up to the flange.
+        let above = 100.0 * 8.5 + 2.0 * 144.0 * (1.0 - PI / 4.0) + 5.6 * (91.5 - 70.0);
+        let full = exact_mass(&member("IPE 200", 1000.0)).unwrap().volume;
+        let coped = exact_mass(&spec).unwrap().volume;
+        assert!((full - coped - 120.0 * above).abs() < 1e-6 * full);
+        assert!(!step(&spec).unwrap().contains("B_SPLINE"));
+    }
+
+    #[test]
+    fn copes_top_and_bottom_with_bolts_in_the_coped_web() {
+        let mut spec = member("IPE 300", 2000.0);
+        spec.notches = vec![
+            notch(serde_json::json!({ "end": "end", "length": 100, "from": "top", "depth": 40 })),
+            notch(
+                serde_json::json!({ "end": "end", "length": 100, "from": "bottom", "depth": 40 }),
+            ),
+            notch(serde_json::json!({ "end": "start", "length": 80, "from": "top", "depth": 35 })),
+        ];
+        spec.holes = vec![serde_json::from_value(serde_json::json!({
+            "on": "web", "at": [1950, -70], "diameter": 22, "pitch": [0, 70], "count": [1, 3]
+        }))
+        .unwrap()];
+        assert_mass_agrees(&spec);
+        // A bolt reaching up into the cope is refused.
+        spec.holes = vec![hole("web", [1950.0, 100.0], 22.0)];
+        assert!(matches!(solid(&spec), Err(SheetError::Invalid(m)) if m.contains("notch")));
+    }
+
+    #[test]
+    fn a_flange_notch_next_to_an_angled_end() {
+        let mut spec = member("HEA 200", 1500.0);
+        spec.start_cut = angles(10.0, 0.0);
+        spec.end_cut = angles(0.0, -15.0);
+        spec.notches = vec![
+            notch(
+                serde_json::json!({ "end": "start", "length": 150, "corners": [[30, 60], [200, 200]] }),
+            ),
+            notch(
+                serde_json::json!({ "end": "end", "length": 200, "corners": [[-200, -200], [-40, -70]] }),
+            ),
+        ];
+        assert_mass_agrees(&spec);
+    }
+
+    #[test]
+    fn a_notch_opens_a_box_section() {
+        let mut spec = member("SHS 100x100x5", 800.0);
+        spec.notches = vec![notch(
+            serde_json::json!({ "end": "end", "length": 60, "corners": [[0, 0], [100, 100]] }),
+        )];
+        assert_mass_agrees(&spec);
+        let quarter = exact_mass(&member("SHS 100x100x5", 800.0)).unwrap().volume / 800.0 / 4.0;
+        let lost = exact_mass(&member("SHS 100x100x5", 800.0)).unwrap().volume
+            - exact_mass(&spec).unwrap().volume;
+        assert!((lost - 60.0 * quarter).abs() < 1e-6 * lost);
+    }
+
+    #[test]
+    fn a_cope_along_the_flange_underside() {
+        // The rectangle's side lies on the underside: the flange goes, the
+        // fillets stay.
+        let mut spec = member("IPE 200", 600.0);
+        spec.notches = vec![notch(
+            serde_json::json!({ "end": "start", "length": 90, "from": "top", "depth": 8.5 }),
+        )];
+        assert_mass_agrees(&spec);
+        let full = exact_mass(&member("IPE 200", 600.0)).unwrap().volume;
+        assert!((full - exact_mass(&spec).unwrap().volume - 90.0 * 850.0).abs() < 1e-6 * full);
+    }
+
+    #[test]
+    fn notches_that_split_the_member_or_meet_are_refused() {
+        let refused = |notches: Vec<serde_json::Value>, why: &str| {
+            let mut spec = member("IPE 200", 1000.0);
+            spec.notches = notches.into_iter().map(notch).collect();
+            match solid(&spec) {
+                Err(SheetError::Invalid(m)) => assert!(m.contains(why), "{m}"),
+                other => panic!("{why}: {other:?}"),
+            }
+        };
+        refused(
+            vec![
+                serde_json::json!({ "end": "end", "length": 100, "corners": [[-10, -60], [10, 60]] }),
+            ],
+            "in two",
+        );
+        refused(
+            vec![serde_json::json!({ "end": "end", "length": 1000, "from": "top", "depth": 30 })],
+            "reaches past",
+        );
+        refused(
+            vec![
+                serde_json::json!({ "end": "start", "length": 500, "from": "top", "depth": 30 }),
+                serde_json::json!({ "end": "end", "length": 500, "from": "bottom", "depth": 30 }),
+            ],
+            "same place",
+        );
+        refused(
+            vec![serde_json::json!({ "end": "end", "length": 100, "from": "top" })],
+            "depth",
+        );
+        refused(
+            vec![serde_json::json!({ "end": "end", "length": 100, "from": "top", "depth": 300 })],
+            "whole section",
         );
     }
 }

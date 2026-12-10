@@ -21,6 +21,7 @@ fn main() {
                 start_cut: None,
                 end_cut: None,
                 holes: Vec::new(),
+                notches: Vec::new(),
             },
             out,
         ),

@@ -165,7 +165,7 @@ impl Hole {
     }
 
     /// How far it reaches across its axis: the least and most q.
-    fn extent(&self) -> ([f64; 2], [f64; 2]) {
+    pub fn extent(&self) -> ([f64; 2], [f64; 2]) {
         let lo = [
             lowest(&self.footprint, [1.0, 0.0]),
             lowest(&self.footprint, [0.0, 1.0]),
@@ -354,7 +354,7 @@ fn crossings(section: &Section, start: P2, d: P2) -> Hits {
     hits
 }
 
-fn crossing_params(e: &Edge, start: P2, d: P2) -> Vec<f64> {
+pub(crate) fn crossing_params(e: &Edge, start: P2, d: P2) -> Vec<f64> {
     let cross = |a: P2, b: P2| a[0] * b[1] - a[1] * b[0];
     let rel = |p: P2| [p[0] - start[0], p[1] - start[1]];
     match (e.arc, e.radius(), e.angles()) {
