@@ -114,12 +114,14 @@ pub struct NotchSpec {
 
 /// A member resolved: its section and cutouts, the planes between its
 /// prisms (the end planes first and last), each prism's region and the holes.
-struct Model {
-    section: Section,
-    cuts: Vec<Cutout>,
-    planes: Vec<EndPlane>,
-    regions: Vec<Region>,
-    holes: Vec<Hole>,
+pub(crate) struct Model {
+    pub section: Section,
+    pub cuts: Vec<Cutout>,
+    /// Which end each cut is at, and where along the axis its prism starts.
+    pub cut_at: Vec<(MemberEnd, f64)>,
+    pub planes: Vec<EndPlane>,
+    pub regions: Vec<Region>,
+    pub holes: Vec<Hole>,
 }
 
 impl Model {
@@ -250,7 +252,7 @@ impl MemberSpec {
         Ok(out)
     }
 
-    fn resolved(&self) -> Result<Model, SheetError> {
+    pub(crate) fn resolved(&self) -> Result<Model, SheetError> {
         let section = section(&self.shape()?);
         let invalid = |m: String| SheetError::Invalid(format!("{}: {m}", self.id));
         let ends = self.ends(&section).map_err(invalid)?;
@@ -299,9 +301,11 @@ impl MemberSpec {
         for h in &holes {
             clear_of_notches(h, &carriers, &planes, &regions).map_err(invalid)?;
         }
+        let cut_at = notched.iter().map(|&(_, e, z)| (e, z)).collect();
         Ok(Model {
             section,
             cuts,
+            cut_at,
             planes,
             regions,
             holes,
