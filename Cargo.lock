@@ -365,6 +365,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "gusset-steel"
+version = "0.0.0"
+dependencies = [
+ "schemars",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "gusset-wasm"
 version = "0.1.4"
 dependencies = [
