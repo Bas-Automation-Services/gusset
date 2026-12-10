@@ -368,6 +368,8 @@ dependencies = [
 name = "gusset-steel"
 version = "0.0.0"
 dependencies = [
+ "gusset-sheet",
+ "opengeometry",
  "schemars",
  "serde",
  "serde_json",
