@@ -432,6 +432,25 @@ pub(crate) fn gauss() -> &'static [(f64, f64)] {
     })
 }
 
+/// The least of d · p over a loop.
+pub(crate) fn lowest(edges: &[Edge], d: P2) -> f64 {
+    let dot = |p: P2| d[0] * p[0] + d[1] * p[1];
+    edges
+        .iter()
+        .map(|e| {
+            let mut least = dot(e.from);
+            if let (Some(arc), Some(r), Some((start, sweep))) = (e.arc, e.radius(), e.angles()) {
+                // The circle is lowest opposite d: there if the arc reaches it.
+                let at = (-d[1]).atan2(-d[0]);
+                if ((at - start) * sweep.signum()).rem_euclid(TAU) <= sweep.abs() {
+                    least = least.min(dot(arc.center) - r * d[0].hypot(d[1]));
+                }
+            }
+            least
+        })
+        .fold(f64::INFINITY, f64::min)
+}
+
 fn sub(a: P2, b: P2) -> P2 {
     [a[0] - b[0], a[1] - b[1]]
 }
