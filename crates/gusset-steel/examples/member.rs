@@ -20,6 +20,7 @@ fn main() {
                 length: length.parse().expect("a length in mm"),
                 start_cut: None,
                 end_cut: None,
+                holes: Vec::new(),
             },
             out,
         ),

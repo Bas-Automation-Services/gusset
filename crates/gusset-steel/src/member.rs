@@ -6,6 +6,7 @@
 //! at the start to its length at the end.
 
 use crate::catalog::{profile, Shape};
+use crate::holes::{resolve, Crossing, Hole, HoleSpec};
 use crate::section::{gauss, section, Edge, Section, P2};
 use gusset_sheet::fold::{accuracy, Mass};
 use gusset_sheet::SheetError;
@@ -17,7 +18,8 @@ use opengeometry::exchange::export_step_in;
 use opengeometry::math::Interval;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use std::f64::consts::TAU;
+use std::collections::HashMap;
+use std::f64::consts::{PI, TAU};
 
 /// The steepest end cut, in degrees from square.
 const STEEPEST: f64 = 89.0;
@@ -36,6 +38,8 @@ pub struct MemberSpec {
     /// Square when left out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub end_cut: Option<Cut>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub holes: Vec<HoleSpec>,
 }
 
 /// A catalog profile by name (`"IPE 200"`), or a shape of its own.
@@ -117,8 +121,8 @@ impl MemberSpec {
         }
     }
 
-    /// The section and both end planes, or why they make no member.
-    fn resolved(&self) -> Result<(Section, [EndPlane; 2]), SheetError> {
+    /// The section, both end planes and the holes, or why they make no member.
+    fn resolved(&self) -> Result<(Section, [EndPlane; 2], Vec<Hole>), SheetError> {
         let invalid = |m: String| Err(SheetError::Invalid(format!("{}: {m}", self.id)));
         if !(self.length > 0.0) {
             return invalid("the length must be positive".into());
@@ -167,7 +171,14 @@ impl MemberSpec {
         if !(end.z0 - start.z0 + lowest(&s.outer, d) > 1e-6) {
             return invalid("the end cuts meet inside the member".into());
         }
-        Ok((s, planes))
+        let holes = resolve(
+            &self.holes,
+            &s,
+            |p| [start.z(p), end.z(p)],
+            [start.g, end.g],
+        )
+        .map_err(|m| SheetError::Invalid(format!("{}: {m}", self.id)))?;
+        Ok((s, planes, holes))
     }
 }
 
@@ -193,7 +204,7 @@ fn lowest(edges: &[Edge], d: P2) -> f64 {
 /// Volume, surface area and centre of mass in closed form (the sides'
 /// area integrated along the outline).
 pub fn exact_mass(spec: &MemberSpec) -> Result<Mass, SheetError> {
-    let (s, [start, end]) = spec.resolved()?;
+    let (s, [start, end], holes) = spec.resolved()?;
     let [a, sx, sy, xx, yy, xy] = s.moments();
     // ∫ g · p dA and ∫ (g · p)² dA
     let lin = |g: P2| g[0] * sx + g[1] * sy;
@@ -202,11 +213,13 @@ pub fn exact_mass(spec: &MemberSpec) -> Result<Mass, SheetError> {
         end.z0 - start.z0,
         [end.g[0] - start.g[0], end.g[1] - start.g[1]],
     );
-    let volume = h0 * a + lin(d);
-    let mx = h0 * sx + d[0] * xx + d[1] * xy;
-    let my = h0 * sy + d[0] * xy + d[1] * yy;
+    let mut volume = h0 * a + lin(d);
     let squared = |p: EndPlane| p.z0 * p.z0 * a + 2.0 * p.z0 * lin(p.g) + quad(p.g);
-    let mz = (squared(end) - squared(start)) / 2.0;
+    let mut first = [
+        h0 * sx + d[0] * xx + d[1] * xy,
+        h0 * sy + d[0] * xy + d[1] * yy,
+        (squared(end) - squared(start)) / 2.0,
+    ];
     let caps = a * ((1.0 + start.slope().powi(2)).sqrt() + (1.0 + end.slope().powi(2)).sqrt());
     let sides: f64 = s
         .outer
@@ -222,10 +235,19 @@ pub fn exact_mass(spec: &MemberSpec) -> Result<Mass, SheetError> {
                 .sum::<f64>()
         })
         .sum();
+    let mut area = caps + sides;
+    for h in &holes {
+        let (v, m) = h.moments();
+        volume -= v;
+        for i in 0..3 {
+            first[i] -= m[i];
+        }
+        area += h.area_change();
+    }
     Ok(Mass {
         volume,
-        area: caps + sides,
-        center_of_mass: [mx / volume, my / volume, mz / volume],
+        area,
+        center_of_mass: first.map(|m| m / volume),
     })
 }
 
@@ -238,8 +260,9 @@ pub fn step(spec: &MemberSpec) -> Result<String, SheetError> {
 /// for a line, a cylinder for an arc) and a plane at each end. A cut across
 /// a cylinder at an angle is an ellipse.
 pub fn solid(spec: &MemberSpec) -> Result<BrepEnvelope, SheetError> {
-    let (s, planes) = spec.resolved()?;
+    let (s, planes, holes) = spec.resolved()?;
     let mut b = Builder::new(spec.id.clone(), accuracy())?;
+    let pierced = drill(&mut b, &holes)?;
     // Enough to hold the section: the farthest any edge reaches from the axis.
     let reach = s
         .outer
@@ -312,42 +335,25 @@ pub fn solid(spec: &MemberSpec) -> Result<BrepEnvelope, SheetError> {
                         } else {
                             (to, from, flip(sense))
                         };
-                        if pl.slope() < 1e-12 {
-                            let circle = CurveGeometry::Circle {
-                                frame: Frame3 {
-                                    origin: [c[0], c[1], pl.z0],
-                                    x: [1.0, 0.0, 0.0],
-                                    y: [0.0, 1.0, 0.0],
-                                    z: [0.0, 0.0, 1.0],
-                                },
-                                radius: r,
-                            };
-                            rim[end] = b.edge(circle, span(lo, hi)?, false);
-                            pcurves.push(boundary(
+                        let (curve, phi) = cylinder_cut(
+                            [c[0], c[1], 0.0],
+                            [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+                            r,
+                            pl.z(c),
+                            pl.g,
+                        );
+                        rim[end] = b.edge(curve, span(lo - phi, hi - phi)?, false);
+                        pcurves.push(if pl.slope() < 1e-12 {
+                            boundary(
                                 rim[end],
                                 from,
                                 to,
                                 edge_sense,
                                 uv_line([0.0, pl.z0], [1.0, 0.0]),
-                            ));
+                            )
                         } else {
-                            // t = θ - φ, φ the direction the plane rises in.
-                            let (phi, k) = (pl.g[1].atan2(pl.g[0]), pl.slope());
-                            let x = unit([phi.cos(), phi.sin(), k]);
-                            let y = [-phi.sin(), phi.cos(), 0.0];
-                            let ellipse = CurveGeometry::Ellipse {
-                                frame: Frame3 {
-                                    origin: [c[0], c[1], pl.z(c)],
-                                    x,
-                                    y,
-                                    z: cross(x, y),
-                                },
-                                major_radius: r * (1.0 + k * k).sqrt(),
-                                minor_radius: r,
-                            };
-                            rim[end] = b.edge(ellipse, span(lo - phi, hi - phi)?, false);
                             let hint = [lo, pl.z(at_angle(lo))];
-                            pcurves.push(projected_boundary(
+                            projected_boundary(
                                 &b,
                                 &cylinder,
                                 rim[end],
@@ -355,8 +361,8 @@ pub fn solid(spec: &MemberSpec) -> Result<BrepEnvelope, SheetError> {
                                 to,
                                 edge_sense,
                                 Some(hint),
-                            )?);
-                        }
+                            )?
+                        });
                         rims[end].push((rim[end], v[j][end], v[next][end], sense));
                     }
                     let [bottom, top] = [pcurves.remove(0), pcurves.remove(0)];
@@ -417,11 +423,24 @@ pub fn solid(spec: &MemberSpec) -> Result<BrepEnvelope, SheetError> {
                             Orientation::Reverse,
                         )?,
                     ];
-                    b.face(
+                    let holes = pierced
+                        .get(&(k, j))
+                        .into_iter()
+                        .flatten()
+                        .map(|ring| {
+                            ring.iter()
+                                .map(|&(e, from, to, sense)| {
+                                    plane_boundary(&b, frame, e, from, to, sense)
+                                })
+                                .collect::<Result<Vec<_>, _>>()
+                        })
+                        .collect::<Result<Vec<_>, _>>()?;
+                    b.face_with_holes(
                         &key,
                         SurfaceGeometry::Plane { frame },
                         [[0.0, len], z_range],
                         uses,
+                        holes,
                     )?;
                 }
             }
@@ -458,6 +477,160 @@ pub fn solid(spec: &MemberSpec) -> Result<BrepEnvelope, SheetError> {
         )?;
     }
     Ok(b.finish_solid()?)
+}
+
+/// Each hole's wall (two half cylinders), and the rings it leaves in the
+/// flat sides it goes through, by outline edge (loop, index).
+type Ring = [(u32, u32, u32, Orientation); 2];
+
+fn drill(
+    b: &mut Builder,
+    holes: &[Hole],
+) -> Result<HashMap<(usize, usize), Vec<Ring>>, SheetError> {
+    let mut pierced: HashMap<(usize, usize), Vec<Ring>> = HashMap::new();
+    for (n, h) in holes.iter().enumerate() {
+        let r = h.radius;
+        let axes = [
+            [h.lateral[0], h.lateral[1], 0.0],
+            [0.0, 0.0, 1.0],
+            [h.d[0], h.d[1], 0.0],
+        ];
+        let o = h.origin();
+        // The axis position where a wall is crossed at angle t round the hole.
+        let s_at = |c: Crossing, t: f64| c.s0 + r * (c.g[0] * t.cos() + c.g[1] * t.sin());
+        let at = |c: Crossing, t: f64| {
+            let (sn, cs) = t.sin_cos();
+            let s = s_at(c, t);
+            [0, 1, 2].map(|i| o[i] + r * cs * axes[0][i] + r * sn * axes[1][i] + s * axes[2][i])
+        };
+        let walls = [h.entry, h.exit];
+        let mut v = [[0; 2]; 2];
+        let mut rim = [[0; 2]; 2];
+        let mut phi = [0.0; 2];
+        for (side, &c) in walls.iter().enumerate() {
+            v[side] = [0.0, PI].map(|t| b.vertex(at(c, t)));
+            let (curve, p) = cylinder_cut(o, axes, r, c.s0, c.g);
+            phi[side] = p;
+            for half in 0..2 {
+                let t0 = half as f64 * PI;
+                rim[side][half] = b.edge(curve.clone(), span(t0 - p, t0 + PI - p)?, false);
+            }
+        }
+        let mut lines = [0; 2];
+        for (i, t) in [0.0, PI].into_iter().enumerate() {
+            let line = CurveGeometry::Line {
+                origin: at(h.entry, t),
+                direction: axes[2],
+            };
+            lines[i] = b.edge(line, span(0.0, s_at(h.exit, t) - s_at(h.entry, t))?, false);
+        }
+        let cylinder = SurfaceGeometry::Cylinder {
+            frame: Frame3 {
+                origin: o,
+                x: axes[0],
+                y: axes[1],
+                z: axes[2],
+            },
+            radius: r,
+        };
+        let lean = |c: Crossing| r * c.g[0].hypot(c.g[1]);
+        let s_range = [h.entry.s0 - lean(h.entry), h.exit.s0 + lean(h.exit)];
+        for half in 0..2 {
+            let (a, z) = (half, (half + 1) % 2);
+            let (t0, t1) = (half as f64 * PI, (half + 1) as f64 * PI);
+            let rim_use = |b: &Builder, side: usize, from: u32, to: u32, sense: Orientation| {
+                let c = walls[side];
+                if c.g == [0.0, 0.0] {
+                    Ok(boundary(
+                        rim[side][half],
+                        from,
+                        to,
+                        sense,
+                        uv_line([0.0, c.s0], [1.0, 0.0]),
+                    ))
+                } else {
+                    projected_boundary(
+                        b,
+                        &cylinder,
+                        rim[side][half],
+                        from,
+                        to,
+                        sense,
+                        Some([t0, s_at(c, t0)]),
+                    )
+                }
+            };
+            let uses = vec![
+                rim_use(b, 0, v[0][a], v[0][z], Orientation::Forward)?,
+                boundary(
+                    lines[z],
+                    v[0][z],
+                    v[1][z],
+                    Orientation::Forward,
+                    uv_line([t1, s_at(h.entry, t1)], [0.0, 1.0]),
+                ),
+                rim_use(b, 1, v[1][z], v[1][a], Orientation::Reverse)?,
+                boundary(
+                    lines[a],
+                    v[1][a],
+                    v[0][a],
+                    Orientation::Reverse,
+                    uv_line([t0, s_at(h.entry, t0)], [0.0, 1.0]),
+                ),
+            ];
+            let face = b.face(
+                &format!("hole.{n}.{half}"),
+                cylinder.clone(),
+                [[t0, t1], s_range],
+                uses,
+            )?;
+            b.set_face_sense(face, Orientation::Reverse)?;
+        }
+        for (side, c) in walls.iter().enumerate() {
+            pierced.entry(c.edge).or_default().push([
+                (rim[side][0], v[side][0], v[side][1], Orientation::Forward),
+                (rim[side][1], v[side][1], v[side][0], Orientation::Forward),
+            ]);
+        }
+    }
+    Ok(pierced)
+}
+
+/// Where a plane cuts a cylinder (its axis through `o` along `axes[2]`,
+/// `axes[0]` and `axes[1]` across it): the axis position is s0 + r g ·
+/// (cos θ, sin θ) round it. A circle when the plane is square to the axis,
+/// else an ellipse whose parameter is θ - φ, which is returned.
+fn cylinder_cut(o: [f64; 3], axes: [[f64; 3]; 3], r: f64, s0: f64, g: P2) -> (CurveGeometry, f64) {
+    let [u1, u2, a] = axes;
+    let c = [0, 1, 2].map(|i| o[i] + s0 * a[i]);
+    let k = g[0].hypot(g[1]);
+    if k < 1e-12 {
+        let frame = Frame3 {
+            origin: c,
+            x: u1,
+            y: u2,
+            z: a,
+        };
+        return (CurveGeometry::Circle { frame, radius: r }, 0.0);
+    }
+    let phi = g[1].atan2(g[0]);
+    let (sn, cs) = phi.sin_cos();
+    let x = unit([0, 1, 2].map(|i| cs * u1[i] + sn * u2[i] + k * a[i]));
+    let y = [0, 1, 2].map(|i| -sn * u1[i] + cs * u2[i]);
+    let frame = Frame3 {
+        origin: c,
+        x,
+        y,
+        z: cross(x, y),
+    };
+    (
+        CurveGeometry::Ellipse {
+            frame,
+            major_radius: r * (1.0 + k * k).sqrt(),
+            minor_radius: r,
+        },
+        phi,
+    )
 }
 
 fn span(lo: f64, hi: f64) -> Result<Interval, SheetError> {
@@ -498,6 +671,7 @@ mod tests {
             length,
             start_cut: None,
             end_cut: None,
+            holes: Vec::new(),
         }
     }
 
@@ -571,10 +745,10 @@ mod tests {
     fn a_positive_angle_makes_the_member_longer_towards_plus() {
         let mut spec = member("IPE 200", 1000.0);
         spec.end_cut = angles(10.0, 0.0);
-        let (_, [_, end]) = spec.resolved().unwrap();
+        let (_, [_, end], _) = spec.resolved().unwrap();
         assert!(end.z([0.0, 100.0]) > 1000.0 && end.z([50.0, 0.0]) == 1000.0);
         spec.start_cut = angles(0.0, 10.0);
-        let (_, [start, _]) = spec.resolved().unwrap();
+        let (_, [start, _], _) = spec.resolved().unwrap();
         assert!(start.z([50.0, 0.0]) < 0.0);
     }
 
@@ -671,5 +845,104 @@ mod tests {
             r#"{ "id": "c", "profile": "HEA 200", "length": 1, "end_cut": { "webb": 3 } }"#
         )
         .is_err());
+    }
+
+    fn hole(on: &str, at: [f64; 2], diameter: f64) -> HoleSpec {
+        serde_json::from_value(serde_json::json!({ "on": on, "at": at, "diameter": diameter }))
+            .unwrap()
+    }
+
+    #[test]
+    fn a_hole_through_a_flat_bar_takes_its_cylinder() {
+        let mut spec = member("FL100x10", 500.0);
+        spec.holes = vec![hole("top", [250.0, 0.0], 20.0)];
+        let m = exact_mass(&spec).unwrap();
+        assert!((m.volume - (100.0 * 10.0 * 500.0 - PI * 100.0 * 10.0)).abs() < 1e-6);
+        assert_mass_agrees(&spec);
+    }
+
+    #[test]
+    fn bolt_holes_in_the_web_and_both_flanges() {
+        let mut spec = member("IPE 200", 1000.0);
+        let group: HoleSpec = serde_json::from_str(
+            r#"{ "on": "web", "at": [60, -40], "diameter": 22, "pitch": [70, 80], "count": [2, 2] }"#,
+        )
+        .unwrap();
+        spec.holes = vec![
+            group,
+            hole("top_flange", [500.0, 30.0], 18.0),
+            hole("top_flange", [500.0, -30.0], 18.0),
+            hole("bottom_flange", [900.0, 30.0], 18.0),
+        ];
+        assert_mass_agrees(&spec);
+        let text = step(&spec).unwrap();
+        // Four fillets, and each of the seven holes as two half cylinders.
+        assert_eq!(text.matches("CYLINDRICAL_SURFACE").count(), 4 + 14);
+        assert!(!text.contains("B_SPLINE"));
+        // Drilled from the other side, the same holes.
+        let mut right = spec.clone();
+        right.holes[0] = serde_json::from_str(
+            r#"{ "on": "right", "at": [60, -40], "diameter": 22, "pitch": [70, 80], "count": [2, 2] }"#,
+        )
+        .unwrap();
+        let (a, b) = (exact_mass(&spec).unwrap(), exact_mass(&right).unwrap());
+        assert!((a.volume - b.volume).abs() < 1e-6 * a.volume);
+    }
+
+    #[test]
+    fn a_hole_through_a_sloped_flange_leaves_an_ellipse() {
+        let mut spec = member("IPN 200", 600.0);
+        spec.holes = vec![hole("top_flange", [300.0, 25.0], 13.0)];
+        assert_mass_agrees(&spec);
+        let text = step(&spec).unwrap();
+        assert_eq!(text.matches("ELLIPSE(").count(), 2);
+        assert!(!text.contains("B_SPLINE"));
+    }
+
+    #[test]
+    fn holes_in_a_box_section_and_next_to_cut_ends() {
+        let mut spec = member("SHS 100x100x5", 800.0);
+        spec.start_cut = angles(0.0, 30.0);
+        spec.end_cut = angles(45.0, 0.0);
+        spec.holes = vec![
+            hole("top", [400.0, 0.0], 30.0),
+            hole("right", [200.0, 10.0], 17.0),
+        ];
+        assert_mass_agrees(&spec);
+    }
+
+    #[test]
+    fn holes_that_meet_a_round_leave_their_wall_or_overlap_are_refused() {
+        let refused = |holes: Vec<HoleSpec>, why: &str| {
+            let mut spec = member("IPE 200", 1000.0);
+            spec.holes = holes;
+            match solid(&spec) {
+                Err(SheetError::Invalid(m)) => assert!(m.contains(why), "{m}"),
+                other => panic!("{why}: {other:?}"),
+            }
+        };
+        refused(vec![hole("web", [500.0, 85.0], 22.0)], "a round");
+        // Out through the root fillet; partly over it; past the flange's tip.
+        refused(vec![hole("top_flange", [500.0, 10.0], 18.0)], "a round");
+        refused(
+            vec![hole("top_flange", [500.0, 20.0], 18.0)],
+            "runs off its wall",
+        );
+        refused(
+            vec![hole("top_flange", [500.0, 45.0], 18.0)],
+            "runs off its wall",
+        );
+        refused(vec![hole("web", [5.0, 0.0], 22.0)], "runs past an end");
+        refused(
+            vec![
+                hole("web", [500.0, 0.0], 22.0),
+                hole("web", [515.0, 0.0], 22.0),
+            ],
+            "overlap",
+        );
+        refused(vec![hole("web", [500.0, 0.0], 0.0)], "diameter");
+        let mut tube = member("CHS 139.7x4", 1000.0);
+        tube.holes = vec![hole("top", [500.0, 0.0], 18.0)];
+        assert!(matches!(solid(&tube), Err(SheetError::Invalid(m)) if m.contains("a round")));
     }
 }
