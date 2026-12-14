@@ -4,13 +4,13 @@
 use gusset_export::{
     dxf::flat_dxf,
     step::part_step,
+    summary::summary,
     svg::{flat_svg, flat_svg_marked},
 };
-use gusset_sheet::flat::{flat_pattern, FlatPattern};
-use gusset_sheet::fold::exact_mass;
+use gusset_sheet::clash;
+use gusset_sheet::flat::flat_pattern;
 use gusset_sheet::params::{message, part_from_str, part_from_value};
 use gusset_sheet::spec::PartSpec;
-use gusset_sheet::{check, clash};
 use serde_json::{json, Value};
 
 pub const SCHEMA: &str = include_str!("../../../schema/part.schema.json");
@@ -32,23 +32,10 @@ pub fn parse(part: &Value) -> Result<PartSpec, String> {
     .map_err(message)
 }
 
-/// Runs the kernel, turning a panic into an error instead of a request that
-/// never answers.
-pub fn guarded<T>(f: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f))
-        .unwrap_or_else(|_| Err("kernel: Gusset panicked on this part (a bug in Gusset)".into()))
-}
-
-fn round(v: f64) -> f64 {
-    (v * 1e4).round() / 1e4
-}
-
-/// Builds the part and sums it up: flat pattern, folded mass, bend table and
-/// shop checks; writes the files `out` asks for.
+/// Sums the part up (see `gusset_export::summary`) and writes the files `out`
+/// asks for, listed under `written`.
 pub fn build(spec: &PartSpec, out: &Outputs) -> Result<Value, String> {
-    let flat = flat_pattern(spec).map_err(|e| e.to_string())?;
-    let mass = exact_mass(spec).map_err(|e| with_clashes(spec, e.to_string()))?;
-    let findings = check::check(spec, &Default::default()).map_err(|e| e.to_string())?;
+    let mut sum = summary(spec)?;
 
     let mut written = Vec::new();
     let mut write = |path: &String, text: String| {
@@ -56,6 +43,7 @@ pub fn build(spec: &PartSpec, out: &Outputs) -> Result<Value, String> {
         written.push(path.clone());
         Ok::<_, String>(())
     };
+    let flat = flat_pattern(spec).map_err(|e| e.to_string())?;
     if let Some(p) = &out.step {
         write(p, part_step(spec).map_err(|e| e.to_string())?)?;
     }
@@ -65,83 +53,8 @@ pub fn build(spec: &PartSpec, out: &Outputs) -> Result<Value, String> {
     if let Some(p) = &out.svg {
         write(p, flat_svg(&flat))?;
     }
-
-    let [lo, hi] = flat.bounds();
-    let min_box = flat.min_box();
-    Ok(json!({
-        "id": spec.id,
-        "units": "mm, mm2, mm3, degrees",
-        "flat": {
-            "width": round(hi[0] - lo[0]),
-            "height": round(hi[1] - lo[1]),
-            "min": lo.map(round),
-            "max": hi.map(round),
-            "area": round(flat.area()),
-            "min_box": {
-                "length": round(min_box.length),
-                "width": round(min_box.width),
-                "angle": round(min_box.angle),
-            },
-            "cut_length": round(flat.cut_length()),
-            "cut_length_outer": round(flat.cut_length_outer()),
-            "cut_length_inner": round(flat.cut_length_inner()),
-            "pierces": flat.pierces(),
-            "bend_count": flat.bend_count(),
-            "holes": flat.holes.len(),
-            "cutouts": flat.cutouts.len(),
-            "punches": flat.punches.len(),
-        },
-        "folded": {
-            "volume": round(mass.volume),
-            "area": round(mass.area),
-            "center_of_mass": mass.center_of_mass.map(round),
-        },
-        "bends": bends(&flat),
-        "checks": findings.iter().map(|f| {
-            let mut v = serde_json::to_value(f).unwrap();
-            v["message"] = f.to_string().into();
-            v
-        }).collect::<Vec<_>>(),
-        "written": written,
-    }))
-}
-
-/// The bend table, in the flat pattern's order.
-fn bends(flat: &FlatPattern) -> Vec<Value> {
-    flat.bends
-        .iter()
-        .map(|b| {
-            let [p, q] = b.line;
-            json!({
-                "feature": b.flange,
-                "order": b.order,
-                "direction": if b.up { "up" } else { "down" },
-                "angle": round(b.angle),
-                "inner_radius": round(b.inner_radius),
-                "k_factor": b.k_factor,
-                "length": round((q[0] - p[0]).hypot(q[1] - p[1])),
-                "note": b.note(),
-            })
-        })
-        .collect()
-}
-
-/// A failed fold's message, with every place the part folds into itself that
-/// it doesn't already name.
-fn with_clashes(spec: &PartSpec, message: String) -> String {
-    let more: Vec<String> = clash::clashes(spec)
-        .unwrap_or_default()
-        .iter()
-        .map(|c| c.to_string())
-        .filter(|c| !message.contains(c.as_str()))
-        .collect();
-    if more.is_empty() {
-        return message;
-    }
-    format!(
-        "{message}\nAlso folds into itself:\n- {}",
-        more.join("\n- ")
-    )
+    sum["written"] = json!(written);
+    Ok(sum)
 }
 
 /// The flat pattern as SVG, with any areas that fold into each other marked
@@ -245,11 +158,5 @@ mod tests {
         let e = build(&part, &Outputs::default()).unwrap_err();
         assert!(e.contains("a and b fold into each other"), "{e}");
         assert!(svg(&part).unwrap().contains(r#"class="clash""#));
-    }
-
-    #[test]
-    fn a_panic_comes_back_as_an_error() {
-        let r: Result<(), String> = guarded(|| panic!("boom"));
-        assert!(r.unwrap_err().starts_with("kernel:"));
     }
 }

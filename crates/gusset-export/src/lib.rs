@@ -2,4 +2,5 @@
 
 pub mod dxf;
 pub mod step;
+pub mod summary;
 pub mod svg;

@@ -17,6 +17,7 @@ public static class Gusset
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)] static extern IntPtr gusset_step(byte[] spec);
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)] static extern IntPtr gusset_mass(byte[] spec);
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)] static extern IntPtr gusset_check(byte[] spec);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)] static extern IntPtr gusset_summary(byte[] spec);
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)] static extern void gusset_free(IntPtr text);
 
     /// <summary>The flat pattern as DXF (R12).</summary>
@@ -39,6 +40,9 @@ public static class Gusset
     /// <summary>Manufacturability findings with the default rules, one message each.</summary>
     public static List<string> Check(string spec) =>
         Call(gusset_check, spec).EnumerateArray().Select(f => f.GetProperty("message").GetString()!).ToList();
+
+    /// <summary>The part summed up: flat, folded, bends and checks (see gusset.h).</summary>
+    public static JsonElement Summary(string spec) => Call(gusset_summary, spec);
 
     static JsonElement Call(Func<byte[], IntPtr> f, string spec)
     {

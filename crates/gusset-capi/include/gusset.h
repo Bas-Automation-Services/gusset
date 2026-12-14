@@ -26,6 +26,10 @@ char *gusset_mass(const char *spec);
    {"ok": [{"rule": "...", "feature": "...", "value": mm, "limit": mm, "message": "..."}]} */
 char *gusset_check(const char *spec);
 
+/* The part summed up: flat size, area, cut length and pierces; folded mass; bend table;
+   shop checks. {"ok": {"id", "units", "flat", "folded", "bends", "checks"}} */
+char *gusset_summary(const char *spec);
+
 /* Frees a string returned above. NULL is ignored. */
 void gusset_free(char *text);
 

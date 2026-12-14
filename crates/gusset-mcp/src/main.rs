@@ -29,7 +29,8 @@ macro_rules! format_help {
 
 mod part;
 
-use part::{build, guarded, parse, svg, Outputs, SCHEMA};
+use gusset_export::summary::guarded;
+use part::{build, parse, svg, Outputs, SCHEMA};
 use rmcp::handler::server::{router::tool::ToolRouter, wrapper::Parameters};
 use rmcp::model::{
     Implementation, ListResourcesResult, PaginatedRequestParams, ReadResourceRequestParams,
