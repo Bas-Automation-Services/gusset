@@ -606,8 +606,8 @@ checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
 name = "opengeometry"
-version = "3.0.1"
-source = "git+https://github.com/Bas-Automation-Services/OpenGeometry?branch=integration%2F3.0#f8b44d533311386ed01807a4ce15e8bdd5aeee00"
+version = "3.1.0"
+source = "git+https://github.com/Bas-Automation-Services/OpenGeometry?branch=integration%2F3.0#fb500350056b9244c5de1ee8c205ebeb412ce33b"
 dependencies = [
  "console_error_panic_hook",
  "earcutr",
